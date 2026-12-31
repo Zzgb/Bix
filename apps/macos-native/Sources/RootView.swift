@@ -44,6 +44,7 @@ final class AppNavigation: ObservableObject {
 /// 系统红绿灯直接浮在左侧毛玻璃上方，顶部不放任何品牌名称。
 struct RootView: View {
   @StateObject private var navigation = AppNavigation()
+  @EnvironmentObject private var store: CoreStore
 
   var body: some View {
     HStack(spacing: 0) {
@@ -70,6 +71,23 @@ struct RootView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .ignoresSafeArea(.container, edges: [.top, .bottom])
+    .overlay(alignment: .top) {
+      if let toast = store.toast {
+        NodexNotice(
+          symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+          text: toast,
+          tint: store.toastIsSticky ? .orange : .green,
+          onDismiss: { store.dismissToast() }
+        )
+        .frame(maxWidth: 520)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 5)
+        .padding(.top, 16)
+        .padding(.horizontal, 24)
+        .transition(.move(edge: .top).combined(with: .opacity))
+      }
+    }
+    .animation(.easeInOut(duration: 0.2), value: store.toast)
     .onReceive(NotificationCenter.default.publisher(for: .nodexOpenRules)) { _ in
       navigation.page = .rules
     }

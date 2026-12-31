@@ -88,6 +88,23 @@ struct MenuPanelView: View {
     }
     .fixedSize(horizontal: true, vertical: false)
     .background(Color(nsColor: .windowBackgroundColor))
+    .overlay(alignment: .top) {
+      if let toast = store.toast {
+        NoticeCapsule(
+          symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+          text: toast,
+          tint: store.toastIsSticky ? .orange : .green,
+          onDismiss: { store.dismissToast() }
+        )
+        .frame(maxWidth: 340)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.97), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: Color.black.opacity(0.2), radius: 12, x: 0, y: 4)
+        .padding(.top, 8)
+        .padding(.horizontal, 10)
+        .transition(.move(edge: .top).combined(with: .opacity))
+      }
+    }
+    .animation(.easeInOut(duration: 0.2), value: store.toast)
     .onPreferenceChange(MainMenuHeightKey.self) { height in
       guard height > 80 else { return }
       let clamped = min(max(height.rounded(), 120), 780)
