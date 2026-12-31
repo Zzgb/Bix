@@ -78,12 +78,16 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   func windowDidMiniaturize(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false); syncDockVisibility() }
   func windowDidDeminiaturize(_ notification: Notification) { syncMainWindowVisibility() }
   func windowDidBecomeKey(_ notification: Notification) { syncMainWindowVisibility() }
-  func windowWillClose(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false); syncDockVisibility() }
+  func windowWillClose(_ notification: Notification) {
+    CoreStore.shared.setMainWindowVisible(false)
+    // windowWillClose 时窗口 isVisible 仍为 true，延后到真正关闭后再判断是否隐藏 Dock。
+    DispatchQueue.main.async { [weak self] in self?.syncDockVisibility() }
+  }
 
   func showMainWindow() {
-    if mainWindow == nil { mainWindow = makeMainWindow() }
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     if NSApp.isHidden { NSApp.unhide(nil) }
+    if mainWindow == nil { mainWindow = makeMainWindow() }
     NSApp.activate(ignoringOtherApps: true)
     if let window = mainWindow {
       if window.isMiniaturized { window.deminiaturize(nil) }

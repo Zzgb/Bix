@@ -68,10 +68,11 @@ final class UpdateChecker: ObservableObject {
     Task {
       defer { checking = false }
       do {
-        guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=1") else { return }
+        // 使用公开的 Releases Atom feed，不走匿名 GitHub API，避免代理共享出口 IP 触发 60 次/小时限流。
+        guard let url = URL(string: "https://github.com/\(repository)/releases.atom") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("application/atom+xml, application/xml;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
         request.setValue("Bix-macOS", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -79,17 +80,18 @@ final class UpdateChecker: ObservableObject {
           return
         }
         UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
-        guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-          status = "检查更新失败：响应格式无效"
-          return
-        }
-        guard let latest = list.first, let tag = latest["tag_name"] as? String, !tag.isEmpty else {
-          status = "GitHub 暂未发布任何版本"
+        let parser = ReleasesAtomParser()
+        let xml = XMLParser(data: data)
+        xml.delegate = parser
+        _ = xml.parse()
+        guard let tag = parser.tag, !tag.isEmpty else {
+          let text = String(data: data, encoding: .utf8) ?? ""
+          status = text.contains("<entry>") ? "检查更新失败：发布源格式无效" : "GitHub 暂未发布任何版本"
           return
         }
         latestTag = tag
-        if let html = latest["html_url"] as? String { releaseURL = URL(string: html) }
-        let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        releaseURL = parser.link ?? URL(string: "https://github.com/\(repository)/releases/tag/\(tag)")
+        let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let comparison = Self.compare(tag, current)
         if comparison > 0 {
           status = "发现新版本 \(tag)（当前 \(current)）"
@@ -141,5 +143,51 @@ final class UpdateChecker: ObservableObject {
     let parts = digits.split(separator: ".", omittingEmptySubsequences: true)
     guard !parts.isEmpty, parts.allSatisfy({ Int($0) != nil }) else { return [] }
     return parts.compactMap { Int($0) }
+  }
+}
+
+
+/// 解析 GitHub Releases Atom feed 的第一条 release，避免依赖限流的 REST API。
+private final class ReleasesAtomParser: NSObject, XMLParserDelegate {
+  private(set) var tag: String?
+  private(set) var link: URL?
+  private var entryCount = 0
+  private var inFirstEntry = false
+  private var readingID = false
+  private var idBuffer = ""
+
+  func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+    if elementName == "entry" {
+      entryCount += 1
+      if entryCount == 1 {
+        inFirstEntry = true
+      } else {
+        parser.abortParsing()
+      }
+      return
+    }
+    guard inFirstEntry else { return }
+    if elementName == "id" {
+      readingID = true
+      idBuffer = ""
+    } else if elementName == "link", link == nil, let href = attributeDict["href"] {
+      link = URL(string: href)
+    }
+  }
+
+  func parser(_ parser: XMLParser, foundCharacters string: String) {
+    if inFirstEntry, readingID { idBuffer += string }
+  }
+
+  func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+    if elementName == "id", inFirstEntry, readingID {
+      let id = idBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let slash = id.lastIndex(of: "/") {
+        let raw = String(id[id.index(after: slash)...])
+        tag = raw.removingPercentEncoding ?? raw
+      }
+      readingID = false
+    }
+    if elementName == "entry" { inFirstEntry = false }
   }
 }
