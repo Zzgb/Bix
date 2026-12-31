@@ -163,6 +163,6 @@ ditto "$app_dir" "$payload_dir/Bix.app"
 ln -s /Applications "$payload_dir/Applications"
 final="$output_dir/bix-macos-$arch.dmg"
 rm -f -- "$final"
-hdiutil create -srcfolder "$payload_dir" -format UDZO -volname "Bix" -ov "$final" >/dev/null
+TMPDIR=/private/tmp hdiutil create -srcfolder "$payload_dir" -format UDZO -volname "Bix" -size 160m -ov "$final" >/dev/null
 rm -rf -- "$payload_dir"
 printf '%s\n' "$final"

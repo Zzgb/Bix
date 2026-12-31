@@ -23,6 +23,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var foregroundObserver: NSObjectProtocol?
   private var dockPreferenceObserver: AnyCancellable?
   private var pendingWindowPresentation = false
+  private var appliedDockPolicy: NSApplication.ActivationPolicy = .regular
   private let applicationIcon: NSImage? = {
     if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let image = NSImage(contentsOf: url) { return image }
     if let url = Bundle.main.url(forResource: "AppIcon-1024", withExtension: "png"), let image = NSImage(contentsOf: url) { return image }
@@ -77,9 +78,19 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     let openAndVisible = mainWindow?.isVisible == true && !minimized && !NSApp.isHidden
     let shouldShowDock = !preference || openAndVisible || minimized
     let target: NSApplication.ActivationPolicy = shouldShowDock ? .regular : .accessory
-    guard NSApp.activationPolicy() != target else { return }
-    if target == .regular, let applicationIcon { NSApp.applicationIconImage = applicationIcon }
-    NSApp.setActivationPolicy(target)
+    guard appliedDockPolicy != target else { return }
+    appliedDockPolicy = target
+    if target == .regular { applyRegularPolicy() } else { _ = NSApp.setActivationPolicy(.accessory) }
+  }
+
+  /// macOS 27 的 NSApp.activationPolicy() getter 可能与 LaunchServices 实际状态不一致，不能拿它做跳过判断。
+  private func applyRegularPolicy(attempt: Int = 0) {
+    appliedDockPolicy = .regular
+    if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
+    let ok = NSApp.setActivationPolicy(.regular)
+    if !ok, attempt < 4 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.applyRegularPolicy(attempt: attempt + 1) }
+    }
   }
 
   func windowDidChangeOcclusionState(_ notification: Notification) { syncMainWindowVisibility() }
@@ -94,14 +105,13 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func showMainWindow() {
     if NSApp.isHidden { NSApp.unhide(nil) }
-    if NSApp.activationPolicy() != .regular {
-      // macOS 处理 .accessory → .regular 是异步的；立刻 activate/show 时 Dock 图标可能不会回来。
-      // 先切回 regular，留 ~150ms 让 Dock 创建图标，再激活并显示窗口。
+    if appliedDockPolicy != .regular || pendingWindowPresentation {
+      // 必须真的调用 setActivationPolicy(.regular)，不能依赖可能滞后的 activationPolicy() getter；
+      // 等约 0.18 秒让 Dock 建好磁贴并加载图标后再激活显示窗口。
       if !pendingWindowPresentation {
         pendingWindowPresentation = true
-        if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
-        NSApp.setActivationPolicy(.regular)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        applyRegularPolicy()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
           self?.pendingWindowPresentation = false
           self?.presentMainWindowNow()
         }
@@ -112,16 +122,15 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   private func presentMainWindowNow() {
-    if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
-    if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    applyRegularPolicy()
     if NSApp.isHidden { NSApp.unhide(nil) }
     if mainWindow == nil { mainWindow = makeMainWindow() }
-    NSApp.activate(ignoringOtherApps: true)
     if let window = mainWindow {
       if window.isMiniaturized { window.deminiaturize(nil) }
       window.makeKeyAndOrderFront(nil)
-      DispatchQueue.main.async { [weak self] in self?.syncMainWindowVisibility() }
     }
+    NSApp.activate(ignoringOtherApps: true)
+    DispatchQueue.main.async { [weak self] in self?.syncMainWindowVisibility() }
   }
 
   private func makeMainWindow() -> NSWindow {
