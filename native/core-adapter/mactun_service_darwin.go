@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -135,6 +136,23 @@ func ensureMacTunService(executable, helper string) error {
 	return nil
 }
 
+// 首次安装或 launchd 刚载入 manifest 时，socket 可能尚未就绪；对短暂错误稍作等待。
+func dialMacHelperWithRetry() (*net.UnixConn, error) {
+	var last error
+	for attempt := 0; attempt < 20; attempt++ {
+		conn, err := dialMacHelper()
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+		if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return nil, last
+}
+
 func dialMacHelper() (*net.UnixConn, error) {
 	c, err := net.DialTimeout("unix", macTunSocket, 5*time.Second)
 	if err != nil {
@@ -160,7 +178,7 @@ func connectMacHelper() (*net.UnixConn, error) {
 		return nil, err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		conn, err := dialMacHelper()
+		conn, err := dialMacHelperWithRetry()
 		if err != nil {
 			return nil, err
 		}

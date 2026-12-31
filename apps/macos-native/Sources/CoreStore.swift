@@ -686,7 +686,7 @@ final class CoreStore: ObservableObject {
 
   private func friendlyNetworkError(_ raw: String) -> String {
     if raw.contains("签名") || raw.contains("证书") || raw.contains("助手") || raw.contains("signature") || raw.contains("helper") {
-      return raw + "（未签名自用构建无法安装需发布证书签名的特权助手；可先使用「复制终端代理命令」）"
+      return raw + "（请确认已在管理员弹窗授权安装助手，并在 系统设置 → 通用 → 登录项与扩展 中允许 Bix 后台运行；也可先使用「复制终端代理命令」）"
     }
     return raw
   }
