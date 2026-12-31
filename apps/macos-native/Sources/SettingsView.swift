@@ -45,7 +45,7 @@ struct SettingsView: View {
   @EnvironmentObject private var store: CoreStore
   @EnvironmentObject private var prefs: DisplayPreferences
   @StateObject private var model = SettingsViewModel()
-  @StateObject private var updateChecker = UpdateChecker()
+  @StateObject private var updateChecker = UpdateChecker.shared
 
   var body: some View {
     HStack(spacing: 0) {
@@ -412,6 +412,30 @@ struct SettingsView: View {
         }
         Button(updateChecker.checking ? "检查中…" : "检查更新") { updateChecker.check() }
           .buttonStyle(.borderedProminent).controlSize(.small).disabled(updateChecker.checking)
+      }
+      HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("自动检测更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+          Text("后台定时检查 GitHub Release，有更新时弹窗提示；可随时关闭").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+        }
+        Spacer(minLength: 12)
+        Toggle("", isOn: Binding(get: { updateChecker.autoCheckEnabled }, set: { updateChecker.autoCheckEnabled = $0 }))
+          .labelsHidden().toggleStyle(.switch).controlSize(.small).accessibilityLabel("自动检测更新")
+      }
+      if updateChecker.autoCheckEnabled {
+        HStack(alignment: .center, spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("检测间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Text("默认每 24 小时检查一次；启动时若已到期会自动补查").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          }
+          Spacer(minLength: 12)
+          Picker("检测间隔", selection: Binding(get: { updateChecker.intervalHours }, set: { updateChecker.intervalHours = $0 })) {
+            ForEach(UpdateChecker.intervalOptions, id: \.self) { hours in
+              Text(hours == 24 ? "每 24 小时（默认）" : "每 \(hours) 小时").tag(hours)
+            }
+          }
+          .labelsHidden().pickerStyle(.menu).frame(width: 158)
+        }
       }
       if let status = updateChecker.status {
         NodexNotice(symbol: status.contains("失败") ? "exclamationmark.triangle.fill" : (status.contains("发现新版本") ? "arrow.up.circle.fill" : "checkmark.circle.fill"), text: status, tint: status.contains("失败") ? .orange : (status.contains("发现新版本") ? .green : .accentColor))

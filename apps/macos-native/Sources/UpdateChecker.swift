@@ -3,16 +3,63 @@ import Combine
 import Foundation
 
 /// GitHub 最新 Release 检查：只读公共 API，不上传任何本机信息。
+/// 支持手动检查与默认 24 小时自动检查（可在设置中关闭）。
 @MainActor
 final class UpdateChecker: ObservableObject {
+  static let shared = UpdateChecker()
+  static let intervalOptions = [6, 12, 24, 48]
+
   @Published private(set) var checking = false
   @Published private(set) var status: String?
   @Published private(set) var releaseURL: URL?
   @Published private(set) var latestTag: String?
+  @Published var autoCheckEnabled: Bool {
+    didSet {
+      UserDefaults.standard.set(autoCheckEnabled, forKey: Self.autoKey)
+      if autoCheckEnabled && !oldValue { autoCheckIfDue() }
+    }
+  }
+  @Published var intervalHours: Int {
+    didSet { UserDefaults.standard.set(intervalHours, forKey: Self.intervalKey) }
+  }
 
+  private static let autoKey = "io.github.zzgb.bix.update.auto-check"
+  private static let intervalKey = "io.github.zzgb.bix.update.interval-hours"
+  private static let lastCheckKey = "io.github.zzgb.bix.update.last-check"
   private let repository = "Zzgb/NodeX"
+  private var timer: Timer?
 
-  func check() {
+  private init() {
+    let defaults = UserDefaults.standard
+    autoCheckEnabled = defaults.object(forKey: Self.autoKey) == nil ? true : defaults.bool(forKey: Self.autoKey)
+    let savedInterval = defaults.integer(forKey: Self.intervalKey)
+    intervalHours = Self.intervalOptions.contains(savedInterval) ? savedInterval : 24
+  }
+
+  /// App 启动后调用：启动时若已到期则延迟 10 秒检查，之后每 15 分钟判断一次是否达到设定间隔。
+  func startAutoCheck() {
+    guard timer == nil else { return }
+    let timer = Timer(timeInterval: 900, repeats: true) { [weak self] _ in
+      Task { @MainActor [weak self] in self?.autoCheckIfDue() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 10_000_000_000)
+      self?.autoCheckIfDue()
+    }
+  }
+
+  private func autoCheckIfDue() {
+    guard autoCheckEnabled, !checking else { return }
+    if let last = UserDefaults.standard.object(forKey: Self.lastCheckKey) as? Date,
+       Date().timeIntervalSince(last) < Double(intervalHours) * 3600 {
+      return
+    }
+    check(manual: false)
+  }
+
+  func check(manual: Bool = true) {
     guard !checking else { return }
     checking = true
     status = nil
@@ -31,6 +78,7 @@ final class UpdateChecker: ObservableObject {
           status = "检查更新失败：GitHub 返回 \(((response as? HTTPURLResponse)?.statusCode) ?? 0)"
           return
         }
+        UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
         guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
           status = "检查更新失败：响应格式无效"
           return
@@ -45,6 +93,7 @@ final class UpdateChecker: ObservableObject {
         let comparison = Self.compare(tag, current)
         if comparison > 0 {
           status = "发现新版本 \(tag)（当前 \(current)）"
+          presentUpdateAlert(tag: tag, current: current, url: releaseURL)
         } else if comparison == 0 {
           status = "当前已是最新版本 \(tag)"
         } else {
@@ -54,6 +103,19 @@ final class UpdateChecker: ObservableObject {
         status = "检查更新失败：\(error.localizedDescription)"
       }
     }
+  }
+
+  /// 有更新时由 App 全局弹出系统弹窗，不依赖设置页是否打开。
+  private func presentUpdateAlert(tag: String, current: String, url: URL?) {
+    let alert = NSAlert()
+    alert.alertStyle = .informational
+    alert.messageText = "发现新版本 \(tag)"
+    alert.informativeText = "当前版本 \(current)。是否打开 GitHub 发布页查看并下载？"
+    alert.addButton(withTitle: "打开发布页")
+    alert.addButton(withTitle: "稍后")
+    if NSApp.isHidden { NSApp.unhide(nil) }
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertFirstButtonReturn, let url { NSWorkspace.shared.open(url) }
   }
 
   /// 返回 latest 相对 current 的比较：>0 表示有更新，==0 相同，<0 当前更新；无法解析时按字符串相等回退。

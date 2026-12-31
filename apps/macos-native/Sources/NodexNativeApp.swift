@@ -26,6 +26,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     buildMainMenu()
     NodexAppearance.apply(DisplayPreferences.shared.appearanceMode)
     CoreStore.shared.startPolling()
+    UpdateChecker.shared.startAutoCheck()
     StatusBarController.shared.install(store: CoreStore.shared, preferences: DisplayPreferences.shared)
     statusBar = StatusBarController.shared
     showMainWindow()
