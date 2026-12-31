@@ -1,110 +1,87 @@
 import SwiftUI
 
-/// 首页内嵌的活跃连接区块：连接后实时刷新；离开首页/隐藏窗口时释放连接明细缓存。
+/// 首页内嵌的活跃连接胶囊：默认收起只显示“活跃连接 + 连接数”，点击展开显示分页明细。
 struct ConnectionsSection: View {
   @EnvironmentObject private var store: CoreStore
+  @StateObject private var model = ConnectionsViewModel()
+
+  private var activeCount: Int {
+    store.isRunning ? (store.snapshot?.recordCounts?.connections ?? store.connectionsActiveCount) : 0
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .firstTextBaseline) {
-        NodexSectionTitle("活跃连接")
-        Spacer()
-        if store.isRunning {
-          Text("共 \(store.connectionsActiveCount) 条 · 每页 \(store.connectionsPageSize) 条").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72)).monospacedDigit()
-        }
-      }
-      if !store.isRunning {
-        HStack(spacing: 12) {
-          Image(systemName: "link").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.accentColor)
-          VStack(alignment: .leading, spacing: 3) {
-            Text("连接后这里会实时显示活跃连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("包含目标、归属进程、命中规则、出口策略与实时流量").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.72))
+    VStack(spacing: 0) {
+      Button {
+        withAnimation(.easeInOut(duration: 0.2)) { model.expanded.toggle() }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "link.circle.fill").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.accentColor)
+          Text("活跃连接").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+          Text("\(activeCount)")
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor).monospacedDigit()
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(Color.accentColor.opacity(0.13)))
+          if model.expanded && store.isRunning {
+            Text("共 \(store.connectionsMatchedCount) 条 · 每页 \(store.connectionsPageSize) 条")
+              .font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.62)).monospacedDigit()
           }
-          Spacer(minLength: 0)
+          Spacer(minLength: 8)
+          if !store.isRunning {
+            Text("连接后实时更新").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.58))
+          }
+          Image(systemName: "chevron.down")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.primary.opacity(0.7))
+            .rotationEffect(.degrees(model.expanded ? 180 : 0))
         }
-        .nodexCard(padding: 16)
-      } else {
-        if let error = store.connectionsError {
-          NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取连接失败：\(error)", tint: .orange)
-        }
-        metricsRow
-        if store.connections.isEmpty {
-          Text("当前没有活跃连接。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("活跃连接 \(activeCount) 条，\(model.expanded ? "收起" : "展开")连接明细")
+      .accessibilityValue(model.expanded ? "已展开" : "已收起")
+
+      if model.expanded {
+        Divider().opacity(0.5)
+        if !store.isRunning {
+          HStack(spacing: 12) {
+            Image(systemName: "link").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("连接后这里会实时显示活跃连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+              Text("包含目标、归属进程、命中规则、出口策略与实时流量").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.72))
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(16)
         } else {
-          connectionsContainer
+          if let error = store.connectionsError {
+            NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取连接失败：\(error)", tint: .orange)
+              .padding(12)
+          }
+          if store.connections.isEmpty {
+            Text("当前没有活跃连接。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
+              .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+          } else {
+            connectionsContent
+          }
         }
       }
     }
+    .background(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous).fill(NodexTheme.cardBackground))
+    .overlay(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
+    .clipShape(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous))
     .onDisappear { store.clearConnectionsCache() }
-    .task(id: "\(store.isRunning)-\(store.isInteractive)") {
-      guard store.isInteractive, store.isRunning else { return }
-      while !Task.isCancelled, store.isInteractive, store.isRunning {
+    .task(id: "\(model.expanded)-\(store.isRunning)-\(store.isInteractive)") {
+      guard model.expanded, store.isInteractive, store.isRunning else { return }
+      while !Task.isCancelled, store.isInteractive, store.isRunning, model.expanded {
         await store.refreshConnections()
         do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
       }
     }
   }
 
-  /// 两个自适应宽度的胶囊：第一个合并上传/下载（终端命令作为条件子项），第二个显示活跃连接数。
-  private var metricsRow: some View {
-    HStack(alignment: .top, spacing: 10) {
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 8) {
-          Text("↑ 上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-          Text(store.uploadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-          Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
-          Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12).padding(.horizontal, 2)
-          Text("↓ 下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-          Text(store.downloadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-          Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
-        }
-        .help("上传峰值 \(store.isRunning ? nodexBytes(store.snapshot?.upPeak, suffix: "/s") : "—") · 下载峰值 \(store.isRunning ? nodexBytes(store.snapshot?.downPeak, suffix: "/s") : "—")")
-        if store.showsTerminalCommand {
-          HStack(spacing: 7) {
-            Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
-            Text("终端代理命令").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary)
-            Spacer(minLength: 8)
-            Button("复制命令") { store.copyTerminalCommand() }
-              .buttonStyle(.bordered).controlSize(.small)
-          }
-          .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 3)
-          .background(Capsule().fill(NodexTheme.subtleFill))
-          .help(store.terminalCommand ?? "未开启 TUN 模式时终端流量不经过代理，需要使用终端代理命令")
-        }
-      }
-      .padding(.horizontal, 14).padding(.vertical, 8)
-      .fixedSize(horizontal: true, vertical: false)
-      .background(
-        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(NodexTheme.cardBackground)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1)
-      )
-
-      HStack(spacing: 7) {
-        Image(systemName: "link.circle.fill").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.accentColor)
-        Text("活跃连接").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-        Text("\(store.connectionsActiveCount)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-      }
-      .padding(.horizontal, 14).padding(.vertical, 8)
-      .fixedSize(horizontal: true, vertical: false)
-      .background(Capsule().fill(NodexTheme.cardBackground))
-      .overlay(Capsule().strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
-      Spacer(minLength: 0)
-    }
-  }
-
-  private var connectionsContainer: some View {
+  private var connectionsContent: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "list.bullet.rectangle").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
-        Text("活跃连接列表").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
-        Spacer()
-        Text("每页 \(store.connectionsPageSize) 条").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
-      }
-      .padding(.horizontal, 14).padding(.vertical, 8)
-      .background(NodexTheme.subtleFill)
-      Divider().opacity(0.5)
       ForEach(Array(store.connections.enumerated()), id: \.element.id) { index, row in
         ConnectionRow(record: row, busy: store.busy) { store.closeConnection(row.id) }
         if index < store.connections.count - 1 {
@@ -128,11 +105,11 @@ struct ConnectionsSection: View {
         .background(NodexTheme.subtleFill.opacity(0.7))
       }
     }
-    .background(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).fill(NodexTheme.cardBackground))
-    .clipShape(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1.4))
-    .shadow(color: Color.black.opacity(0.07), radius: 8, x: 0, y: 2)
   }
+}
+
+private final class ConnectionsViewModel: ObservableObject {
+  @Published var expanded = false
 }
 
 private struct ConnectionRow: View {

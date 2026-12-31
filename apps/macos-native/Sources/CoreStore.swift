@@ -659,7 +659,7 @@ final class CoreStore: ObservableObject {
     for target in targets {
       let actual = target.systemProxy ? (snapshot?.systemProxy ?? false) : (snapshot?.tun ?? false)
       if actual == target.enabled { continue }
-      let title = target.systemProxy ? "系统代理" : "虚拟网卡"
+      let title = target.systemProxy ? "系统代理" : "TUN 模式"
       do {
         _ = try await vpn.request(target.systemProxy ? "core.systemProxy" : "core.tun", ["enabled": target.enabled])
         await refreshSnapshot()
@@ -677,7 +677,7 @@ final class CoreStore: ObservableObject {
 
   private func applyDesktopSwitch(systemProxy: Bool, enabled: Bool) async {
     guard !busy, !isChanging else { return }
-    let title = systemProxy ? "系统代理" : "虚拟网卡"
+    let title = systemProxy ? "系统代理" : "TUN 模式"
     busy = true
     defer { busy = false }
     if isRunning {
@@ -2317,7 +2317,7 @@ final class CoreStore: ObservableObject {
 
   func copyTerminalCommand() {
     guard let command = terminalCommand else {
-      flash("请先连接，并确认未开启虚拟网卡且本机端口可用")
+      flash("请先连接，并确认未开启 TUN 模式且本机端口可用")
       return
     }
     NSPasteboard.general.clearContents()

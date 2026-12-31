@@ -38,7 +38,7 @@ const authorizeMacTun = `on run argv
  repeat with i from 2 to 5
   set cmd to cmd & " " & quoted form of (item i of argv)
  end repeat
- do shell script cmd with administrator privileges with prompt "Bix 需要安装或更新网络助手，用于设置本机系统代理或虚拟网卡。相同发布证书签名的后续版本可复用此次授权。"
+ do shell script cmd with administrator privileges with prompt "Bix 需要安装或更新网络助手，用于设置本机系统代理或 TUN 模式。相同发布证书签名的后续版本可复用此次授权。"
 end run`
 
 func macTunManifest(uid int) ([]byte, error) {

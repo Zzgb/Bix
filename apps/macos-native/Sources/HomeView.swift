@@ -9,6 +9,7 @@ struct HomeView: View {
     PageScaffold(title: "首页", subtitle: "连接、流量与系统接管") {
       notices
       heroCard
+      trafficCapsule
       ConnectionsSection()
     }
   }
@@ -27,6 +28,7 @@ struct HomeView: View {
 
   private var heroCard: some View {
     VStack(alignment: .leading, spacing: 14) {
+      Text("连接").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72))
       HStack(spacing: 12) {
         Circle().fill(statusColor).frame(width: 9, height: 9)
         VStack(alignment: .leading, spacing: 2) {
@@ -59,14 +61,55 @@ struct HomeView: View {
             disabled: !store.canToggleDesktopNetwork
           )
           CompactDesktopSwitch(
-            title: "虚拟网卡",
+            title: "TUN 模式",
             isOn: Binding(get: { store.desktopTunEnabled }, set: { store.setTun($0) }),
             disabled: !store.canToggleDesktopNetwork
           )
         }
       }
+      if store.showsTerminalCommand {
+        Divider().opacity(0.4)
+        HStack(spacing: 8) {
+          Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+          Text("终端代理命令").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
+          Spacer(minLength: 12)
+          Button(action: { store.copyTerminalCommand() }) {
+            Text("复制命令").font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(Color.accentColor)
+              .padding(.horizontal, 10).padding(.vertical, 4)
+              .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+              .contentShape(Capsule())
+          }
+          .buttonStyle(.plain)
+          .help(store.terminalCommand ?? "未开启 TUN 模式时终端流量不经过代理，点击复制终端代理命令")
+          .accessibilityLabel("复制终端代理命令")
+        }
+      }
     }
     .nodexCard(padding: 20)
+  }
+
+  /// 流量：宽度与上方连接胶囊一致的整行细长胶囊，展示上传/下载速率与累计。
+  private var trafficCapsule: some View {
+    HStack(spacing: 9) {
+      Text("流量").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72))
+      Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
+      Image(systemName: "arrow.up").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.blue)
+      Text("上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+      Text(store.uploadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+      Text(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil)).font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+      Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
+      Image(systemName: "arrow.down").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.green)
+      Text("下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+      Text(store.downloadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+      Text(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil)).font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 16).padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Capsule().fill(NodexTheme.cardBackground))
+    .overlay(Capsule().strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
+    .help("上传峰值 \(store.isRunning ? nodexBytes(store.snapshot?.upPeak, suffix: "/s") : "—") · 下载峰值 \(store.isRunning ? nodexBytes(store.snapshot?.downPeak, suffix: "/s") : "—")")
   }
 
   private var statusColor: Color {

@@ -154,11 +154,11 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 12) {
         Text("快捷入口").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
         VStack(alignment: .leading, spacing: 14) {
-          SettingsToggleRow(title: "显示快捷开关区域", subtitle: "关闭后菜单栏面板不显示系统代理、TUN、自启动等快捷开关", isOn: $prefs.showQuickSwitches)
+          SettingsToggleRow(title: "显示快捷开关区域", subtitle: "关闭后菜单栏面板不显示系统代理、TUN 模式、自启动等快捷开关", isOn: $prefs.showQuickSwitches)
           SettingsToggleRow(title: "系统代理开关", subtitle: "在菜单栏快捷开关区域显示系统代理开关（需开启上一项）", isOn: $prefs.showSystemProxySwitch)
-          SettingsToggleRow(title: "TUN 模式开关", subtitle: "在菜单栏快捷开关区域显示虚拟网卡/TUN 开关（需开启上一项）", isOn: $prefs.showTunSwitch)
+          SettingsToggleRow(title: "TUN 模式开关", subtitle: "在菜单栏快捷开关区域显示 TUN 模式开关（需开启上一项）", isOn: $prefs.showTunSwitch)
           SettingsToggleRow(title: "自启动开关", subtitle: "在菜单栏面板中显示自启动开关（需开启上一项）", isOn: $prefs.showStartupSwitch)
-          SettingsToggleRow(title: "复制终端代理命令", subtitle: "未开启虚拟网卡且已连接时，在面板中显示一键复制命令", isOn: $prefs.showTerminalCommand)
+          SettingsToggleRow(title: "复制终端代理命令", subtitle: "未开启 TUN 模式且已连接时，在面板中显示一键复制命令", isOn: $prefs.showTerminalCommand)
           SettingsToggleRow(title: "添加规则…", subtitle: "在菜单栏面板显示快捷添加规则入口，按前台应用或浏览器当前网页域名预填", isOn: $prefs.showQuickAddRule)
         }
         .nodexCard()
