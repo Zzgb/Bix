@@ -55,23 +55,46 @@ mkdir -p "$build_dir" "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 min_version=14.0
 export NODE_BINARY="${NODE_BINARY:-$(command -v node)}"
-
-# 1. Go 内核 xcframework（与旧宿主共用同一份构建脚本和产物路径）
-xcframework="$root/native/core-adapter/build/macos/NodexCore.xcframework"
-if [[ "$skip_core" == false ]]; then
-  echo '==> 构建 NodexCore.xcframework（macOS）'
-  NODEX_APPLE_TARGETS=macos NODEX_APPLE_OUTPUT="$xcframework" bash native/core-adapter/scripts/build-apple.sh
-fi
-[[ -f "$xcframework/Info.plist" ]] || fail "未找到内核框架：$xcframework"
-slice="$(find "$xcframework" -maxdepth 1 -type d -name 'macos-*' | head -1)"
-[[ -n "$slice" && -d "$slice/NodexCore.framework" ]] || fail "内核框架缺少 macOS 切片：$xcframework"
-
-# 2. 编译 Go 封装（ObjC）
+personal_identity="${NODEX_NATIVE_SIGN_IDENTITY:-}"
+personal_keychain="${NODEX_NATIVE_SIGN_KEYCHAIN:-}"
 shared="$root/apps/mobile/ios/SharedApple"
-echo '==> 编译原生桥接'
-clang -c -fobjc-arc -fmodules -mmacosx-version-min="$min_version" -arch "$xcode_arch" \
-  -I "$shared" -F "$slice" \
-  "$shared/NodexGoCore.m" -o "$build_dir/NodexGoCore.o"
+
+if [[ -n "$personal_identity" ]]; then
+  # 1-2（个人自用）只使用命令行工具：Go c-archive + 极简 ObjC 桥接，不依赖完整 Xcode/gomobile。
+  echo '==> 构建个人自用内核 c-archive（无需完整 Xcode）'
+  export GOWORK=off GOOS=darwin GOARCH="$goarch" CGO_ENABLED=1
+  export CC CGO_CFLAGS CGO_LDFLAGS
+  CC="$(xcrun --sdk macosx -f clang)"
+  CGO_CFLAGS="-arch $xcode_arch -mmacosx-version-min=$min_version -isysroot $sdk"
+  CGO_LDFLAGS="-arch $xcode_arch -mmacosx-version-min=$min_version -isysroot $sdk"
+  (
+    cd "$root/native/core-adapter"
+    "$NODE_BINARY" scripts/prepare-mihomo.mjs
+    "$NODE_BINARY" scripts/prepare-geo.mjs
+    go build -trimpath -buildmode=c-archive -tags 'with_gvisor nodex_geo_bundle' \
+      -o "$build_dir/libNodexPersonal.a" ./personalbind
+  )
+  echo '==> 编译个人原生桥接'
+  clang -c -fobjc-arc -fmodules -fmodules-cache-path="$build_dir/module-cache" -mmacosx-version-min="$min_version" -arch "$xcode_arch" \
+    -I "$shared" -I "$build_dir" \
+    "$root/apps/macos-native/Personal/NodexGoCorePersonal.m" -o "$build_dir/NodexGoCore.o"
+else
+  # 1. Go 内核 xcframework（与旧宿主共用同一份构建脚本和产物路径）
+  xcframework="$root/native/core-adapter/build/macos/NodexCore.xcframework"
+  if [[ "$skip_core" == false ]]; then
+    echo '==> 构建 NodexCore.xcframework（macOS）'
+    NODEX_APPLE_TARGETS=macos NODEX_APPLE_OUTPUT="$xcframework" bash native/core-adapter/scripts/build-apple.sh
+  fi
+  [[ -f "$xcframework/Info.plist" ]] || fail "未找到内核框架：$xcframework"
+  slice="$(find "$xcframework" -maxdepth 1 -type d -name 'macos-*' | head -1)"
+  [[ -n "$slice" && -d "$slice/NodexCore.framework" ]] || fail "内核框架缺少 macOS 切片：$xcframework"
+
+  # 2. 编译 Go 封装（ObjC）
+  echo '==> 编译原生桥接'
+  clang -c -fobjc-arc -fmodules -mmacosx-version-min="$min_version" -arch "$xcode_arch" \
+    -I "$shared" -F "$slice" \
+    "$shared/NodexGoCore.m" -o "$build_dir/NodexGoCore.o"
+fi
 
 # 3. 编译并链接纯 Swift 客户端（复用 NodexApple 原生内核控制器与安全存储）
 # 原生版不使用 WebKit（账号登录为原生 URLSession，不加载网页），因此不链接 WebKit.framework 以降低占用。
@@ -83,12 +106,18 @@ swift_files=(
   "$root/apps/macos/macos/Nodex-macOS/NodexDesktopController.swift"
 )
 for file in "$root"/apps/macos-native/Sources/*.swift; do swift_files+=("$file"); done
+link_args=()
+if [[ -n "$personal_identity" ]]; then
+  link_args=("$build_dir/libNodexPersonal.a" -framework CoreFoundation)
+else
+  link_args=(-F "$slice" -framework NodexCore)
+fi
 swiftc -O -parse-as-library -swift-version 5 \
   -target "$swift_target-apple-macos$min_version" -sdk "$sdk" \
   -module-cache-path "$cache/module-cache" \
   -DNODEX_STANDALONE_TUN \
   -I "$shared" -import-objc-header "$root/apps/macos-native/Sources/NodexNative-Bridging-Header.h" \
-  -F "$slice" -framework NodexCore \
+  "${link_args[@]}" \
   -framework Foundation -framework AppKit -framework SwiftUI -framework Combine \
   -framework Security -framework CryptoKit -framework CFNetwork -framework Network \
   -framework ServiceManagement -framework SystemConfiguration \
@@ -99,8 +128,6 @@ swiftc -O -parse-as-library -swift-version 5 \
 # 4. 组装 .app：Info.plist、版本号、菜单栏图标与独立 TUN 助手
 echo '==> 组装 Nodex.app'
 cp "$root/apps/macos-native/Resources/Info.plist" "$app_dir/Contents/Info.plist"
-personal_identity="${NODEX_NATIVE_SIGN_IDENTITY:-}"
-personal_keychain="${NODEX_NATIVE_SIGN_KEYCHAIN:-}"
 if [[ -n "$personal_identity" ]]; then
   bundle_id="${NODEX_NATIVE_BUNDLE_ID:-app.nodex.client.macos}"
   [[ "$bundle_id" == "app.nodex.client.macos" ]] || fail '个人签名构建的 Bundle ID 必须与 helper 信任的 HostID 一致：app.nodex.client.macos'
@@ -181,7 +208,21 @@ else
   codesign --verify --strict --deep "$app_dir"
 fi
 
+# 6. 打包：个人自用分支输出 zip（不依赖 DMG 挂载/磁盘镜像权限），其余仍生成 DMG
+if [[ -n "$personal_identity" ]]; then
+  echo '==> 打包个人自用 App'
+  output_dir="$root/.cache/macos-packages"
+  mkdir -p "$output_dir"
+  final="$output_dir/nodex-personal-macos-$arch.zip"
+  rm -f -- "$final"
+  ditto -c -k --keepParent "$app_dir" "$final"
+  printf '%s\n' "$final"
+  exit 0
+fi
+
 # 6. 打包 DMG
+echo '==> 生成 DMG'
+
 echo '==> 生成 DMG'
 payload="$cache/payload"
 rm -rf -- "$payload"

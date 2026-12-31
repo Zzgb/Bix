@@ -17,7 +17,8 @@ export GOMODCACHE="$root/.cache/go/pkg/mod"
 export GOCACHE="$root/.cache/go-build"
 export GOTMPDIR="$root/.cache/go-tmp"
 export GOENV=off
-mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE" "$GOTMPDIR"
+export TMPDIR="$root/.cache/tmp"
+mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE" "$GOTMPDIR" "$TMPDIR"
 
 if [[ $# -eq 0 ]]; then set -- --arch arm64; fi
 exec bash "$root/scripts/build-macos-native.sh" "$@"
