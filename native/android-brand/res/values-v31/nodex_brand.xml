@@ -1,6 +1,0 @@
-<resources>
-    <style name="NodexLaunchTheme" parent="@style/AppTheme">
-        <item name="android:windowSplashScreenBackground">?android:attr/colorBackground</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_nodex_foreground</item>
-    </style>
-</resources>

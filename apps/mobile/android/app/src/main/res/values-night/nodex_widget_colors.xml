@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="nodex_widget_surface">#202632</color>
-    <color name="nodex_widget_primary">#F6F8FC</color>
-    <color name="nodex_widget_secondary">#CCD5E5</color>
-    <color name="nodex_widget_active">#6EE6A7</color>
-    <color name="nodex_widget_chip">#253F40</color>
-</resources>

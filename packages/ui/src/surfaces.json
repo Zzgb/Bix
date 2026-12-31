@@ -1,4 +1,0 @@
-{
-  "dark": {"background":"#09090A", "card":"#131314", "raised":"#1D1D20", "border":"#242428", "divider":"#202024", "controlBorder":"#36363D", "text":"#FAFBFD", "muted":"#CDD1DA"},
-  "light": {"background":"#F1F2F4", "card":"#FFFFFF", "raised":"#ECEEF1", "border":"#E5E8ED", "divider":"#EDF0F3", "controlBorder":"#CCD2DC", "text":"#1D2430", "muted":"#657080"}
-}

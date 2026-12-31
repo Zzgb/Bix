@@ -1,8 +1,0 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="?android:attr/colorBackground" />
-    <item
-        android:width="144dp"
-        android:height="144dp"
-        android:gravity="center"
-        android:drawable="@drawable/ic_nodex_foreground" />
-</layer-list>

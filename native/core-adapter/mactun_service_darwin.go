@@ -47,7 +47,7 @@ func macTunManifest(uid int) ([]byte, error) {
 	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>%s</string>
-<key>AssociatedBundleIdentifiers</key><array><string>app.nodex.client.macos</string></array>
+<key>AssociatedBundleIdentifiers</key><array><string>io.github.zzgb.nodex</string></array>
 <key>ProgramArguments</key><array><string>%s</string><string>%d</string></array>
 <key>ThrottleInterval</key><integer>1</integer>
 <key>Sockets</key><dict><key>Control</key><dict>

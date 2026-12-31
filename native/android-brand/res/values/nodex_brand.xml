@@ -1,8 +1,0 @@
-<resources>
-    <!-- 普通和圆形入口都使用各屏幕密度下的透明 PNG。 -->
-    <item name="ic_launcher_round" type="mipmap">@mipmap/ic_launcher</item>
-
-    <style name="NodexLaunchTheme" parent="@style/AppTheme">
-        <item name="android:windowBackground">@drawable/nodex_launch_background</item>
-    </style>
-</resources>

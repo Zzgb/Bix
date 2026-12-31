@@ -36,7 +36,7 @@ func run() error {
 	version := flag.String("version", release.Current.Display, "展示版本号")
 	build := flag.Int64("build", release.Current.Build, "递增的构建号")
 	publisher := flag.String("publisher", "", "签名者标识，Windows 为证书发布者，Android 为证书 SHA-256，macOS 为 nodex-standalone 或原 Team ID")
-	packageID := flag.String("package-id", "com.nodex", "Android applicationId 或 macOS Bundle ID（macOS 默认 app.nodex.client.macos）")
+	packageID := flag.String("package-id", "com.nodex", "Android applicationId 或 macOS Bundle ID（macOS 默认 io.github.zzgb.nodex）")
 	output := flag.String("out", "", "输出签名清单路径")
 	notes := flag.String("notes", "", "更新说明")
 	flag.Parse()
@@ -85,7 +85,7 @@ func run() error {
 			}
 		})
 		if !packageIDProvided {
-			*packageID = "app.nodex.client.macos"
+			*packageID = "io.github.zzgb.nodex"
 		}
 		if err := updater.ValidateMacOSReleaseIdentity(*publisher, *packageID); err != nil {
 			return err

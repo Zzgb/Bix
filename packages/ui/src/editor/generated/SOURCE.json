@@ -1,9 +1,0 @@
-{
-  "package": "meta-json-schema",
-  "version": "1.19.33",
-  "license": "MIT",
-  "source": "https://github.com/dongchengjie/meta-json-schema",
-  "officialDashboardReference": "https://github.com/MetaCubeX/metacubexd/blob/3cbbaa327969134468a9417e407f650ce9512093/packages/ui/utils/configSchema.ts",
-  "sha256": "6bd95d7aca338ce80f6b4adf931190b970d1acba35bb0f68d34a528aef28da66",
-  "authority": "community schema used by official dashboard; actual pinned Mihomo validation remains authoritative"
-}

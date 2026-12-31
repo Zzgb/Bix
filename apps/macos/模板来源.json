@@ -1,7 +1,0 @@
-{
-  "repository": "https://github.com/microsoft/react-native-macos",
-  "commit": "19f618c",
-  "version": "0.83.0",
-  "template": "packages/react-native/local-cli/generator-macos/templates/macos/",
-  "modified": "产品名替换为 Nodex。原生桥、独立 TUN 控制器和临时授权助手由 configure_macos.rb 配置。"
-}

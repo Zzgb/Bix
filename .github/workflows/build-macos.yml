@@ -1,0 +1,112 @@
+name: 构建 macOS 原生客户端（签名）
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "目标架构"
+        required: false
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - amd64
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nodex-macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos-signed:
+    name: 签名构建 macOS（${{ inputs.arch || 'arm64' }}）
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      ARCH: ${{ inputs.arch || 'arm64' }}
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: native/core-adapter/go.mod
+          cache: false
+
+      - name: 缓存 Go 与内核源码
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/go/pkg/mod
+            .cache/go-build
+            .cache/mihomo-v1.19.35-nodex.27
+            .cache/sing-tun-v0.4.30-nodex.2
+            .cache/gvisor-e2cbcd6e7400-nodex.1
+          key: nodex-native-macos-${{ runner.os }}-${{ hashFiles('native/core-adapter/go.sum', 'native/core-adapter/patches/**', 'native/core-adapter/scripts/**') }}
+          restore-keys: |
+            nodex-native-macos-${{ runner.os }}-
+
+      - name: 导入签名证书（GitHub Secrets）
+        env:
+          MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/nodex-signing"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          if [[ -z "${MACOS_SIGNING_P12_BASE64:-}" || -z "${MACOS_SIGNING_P12_PASSWORD:-}" ]]; then
+            echo '缺少仓库 Secrets：MACOS_SIGNING_P12_BASE64 / MACOS_SIGNING_P12_PASSWORD' >&2
+            exit 1
+          fi
+          printf '%s' "$MACOS_SIGNING_P12_BASE64" | base64 -D > "$dir/identity.p12"
+          [[ -s "$dir/identity.p12" ]] || { echo '签名证书 secret 解码失败' >&2; exit 1; }
+          keychain_pass="$(openssl rand -hex 24)"
+          printf '%s' "$keychain_pass" > "$dir/keychainpass.txt"
+          chmod 600 "$dir/keychainpass.txt" "$dir/identity.p12"
+          security create-keychain -p "$keychain_pass" "$dir/signing.keychain-db"
+          security set-keychain-settings -lut 21600 "$dir/signing.keychain-db"
+          security unlock-keychain -p "$keychain_pass" "$dir/signing.keychain-db"
+          security import "$dir/identity.p12" -k "$dir/signing.keychain-db" -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$dir/signing.keychain-db" >/dev/null
+          identity="$(tr -d '\r\n' < native/core-adapter/internal/mactun/signer.sha1)"
+          security find-identity -p codesigning "$dir/signing.keychain-db" | grep -q "$identity" || { echo "签名证书 SHA-1 与 signer.sha1（$identity）不匹配" >&2; exit 1; }
+          {
+            echo "NODEX_NATIVE_SIGN_IDENTITY=$identity"
+            echo "NODEX_NATIVE_SIGN_KEYCHAIN=$dir/signing.keychain-db"
+            echo "NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE=$dir/keychainpass.txt"
+          } >> "$GITHUB_ENV"
+          rm -f "$dir/identity.p12"
+
+      - name: 构建并签名 App
+        run: bash scripts/build-macos-native.sh --arch "$ARCH"
+
+      - name: 上传签名产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: nodex-macos-${{ env.ARCH }}-signed
+          path: .cache/macos-packages/nodex-macos-${{ env.ARCH }}.zip
+          if-no-files-found: error
+
+      - name: 创建 GitHub Release（tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" ".cache/macos-packages/nodex-macos-${ARCH}.zip" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Nodex macOS ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag

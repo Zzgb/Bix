@@ -1,5 +1,0 @@
-{
-  "manifestBaseUrl": "https://updates.nodex.page",
-  "publicKeys": {"release-1": "用离线签名工具生成的 Base64 Ed25519 公钥替换"},
-  "channel": "stable"
-}

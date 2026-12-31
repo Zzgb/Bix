@@ -25,7 +25,7 @@ func launch(app string, hidden bool) error {
 		return err
 	}
 	id := hex.EncodeToString(bytes[:])
-	name := C.CString("app.nodex.client.macos.ready." + id)
+	name := C.CString("io.github.zzgb.nodex.ready." + id)
 	defer C.free(unsafe.Pointer(name))
 	var token, changed C.int
 	if C.notify_register_check(name, &token) != C.NOTIFY_STATUS_OK {
