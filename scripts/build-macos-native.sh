@@ -10,7 +10,7 @@ usage() {
   NODEX_NATIVE_SIGN_IDENTITY                 代码签名证书 SHA-1 指纹（40 位十六进制）
   NODEX_NATIVE_SIGN_KEYCHAIN                 已导入该证书与私钥的钥匙串路径
   NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE   读取钥匙串密码的文件（仅本机可读）
-输出：.cache/macos-packages/bix-macos-<arch>.zip
+输出：.cache/macos-packages/bix-macos-<arch>.dmg
 EOF
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -154,10 +154,15 @@ codesign --verify --strict -R="identifier \"$helper_identifier\" and certificate
 codesign --verify --strict -R="identifier \"${bundle_id}.updater\" and certificate leaf = H\"$sign_identity\"" "$app_dir/Contents/MacOS/nodex-updater"
 echo "签名校验通过：$sign_identity"
 
-echo '==> 打包 Bix.app'
+echo '==> 打包 Bix DMG'
 output_dir="$root/.cache/macos-packages"
-mkdir -p "$output_dir"
-final="$output_dir/bix-macos-$arch.zip"
+payload_dir="$cache/dmg-root"
+rm -rf -- "$payload_dir"
+mkdir -p "$output_dir" "$payload_dir"
+ditto "$app_dir" "$payload_dir/Bix.app"
+ln -s /Applications "$payload_dir/Applications"
+final="$output_dir/bix-macos-$arch.dmg"
 rm -f -- "$final"
-ditto -c -k --keepParent "$app_dir" "$final"
+hdiutil create -srcfolder "$payload_dir" -format UDZO -volname "Bix" -ov "$final" >/dev/null
+rm -rf -- "$payload_dir"
 printf '%s\n' "$final"

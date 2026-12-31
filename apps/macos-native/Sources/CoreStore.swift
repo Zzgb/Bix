@@ -26,6 +26,12 @@ final class CoreStore: ObservableObject {
   @Published private(set) var lastObservedAt: Date?
   @Published private(set) var connections: [NativeConnectionRecord] = []
   @Published private(set) var connectionsError: String?
+  @Published private(set) var connectionsActiveCount = 0
+  @Published private(set) var connectionsClosedCount = 0
+  @Published private(set) var connectionsMatchedCount = 0
+  @Published private(set) var connectionsPage = 0
+  @Published private(set) var connectionsPageSize = 20
+  var connectionsPageCount: Int { max(1, Int(ceil(Double(connectionsMatchedCount) / Double(max(1, connectionsPageSize))))) }
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -261,7 +267,14 @@ final class CoreStore: ObservableObject {
     if !liveRuleHits.isEmpty { liveRuleHits = [] }
   }
 
-  func clearConnectionsCache() { if !connections.isEmpty { connections = [] }; if connectionsError != nil { connectionsError = nil } }
+  func clearConnectionsCache() {
+    if !connections.isEmpty { connections = [] }
+    if connectionsError != nil { connectionsError = nil }
+    if connectionsActiveCount != 0 { connectionsActiveCount = 0 }
+    if connectionsClosedCount != 0 { connectionsClosedCount = 0 }
+    if connectionsMatchedCount != 0 { connectionsMatchedCount = 0 }
+    if connectionsPage != 0 { connectionsPage = 0 }
+  }
   func clearLogsCache() { if !logs.isEmpty { logs = [] }; if logsError != nil { logsError = nil } }
   func clearStatisticsCache() { if statistics != nil { statistics = nil }; if statisticsError != nil { statisticsError = nil } }
 
@@ -1198,17 +1211,34 @@ final class CoreStore: ObservableObject {
   // MARK: - 连接、日志、统计（原版页面数据）
 
   /// 读取完整连接明细。仅在「连接」页可见时按秒调用，主轮询仍保持 omitConnections 的轻量快照。
-  func refreshConnections() async {
+  /// 分页拉取活跃连接：内核只序列化当前页（20 条），首页只渲染这一页，避免完整连接列表每秒重绘与 JSON 编解码峰值。
+  func refreshConnections(page: Int? = nil) async {
+    if let page { connectionsPage = max(0, page) }
+    let requestedPage = connectionsPage
     do {
-      let raw = try await vpn.snapshot(["omitConnections": false])
+      let raw = try await vpn.request("core.connectionPage", [
+        "tab": "active", "sort": "time", "descending": true, "page": requestedPage, "pageSize": 20,
+      ])
       guard let dictionary = raw as? [String: Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: dictionary)
-      let decoded = try JSONDecoder().decode(NativeCoreSnapshot.self, from: data)
-      connections = decoded.connections ?? []
+      let decoded = try JSONDecoder().decode(NativeConnectionPage.self, from: data)
+      guard requestedPage == connectionsPage else { return }
+      connections = decoded.rows ?? []
+      connectionsActiveCount = decoded.active ?? 0
+      connectionsClosedCount = decoded.closed ?? 0
+      connectionsMatchedCount = decoded.matched ?? connections.count
+      connectionsPage = decoded.page ?? requestedPage
+      connectionsPageSize = max(1, decoded.pageSize ?? 20)
       connectionsError = nil
     } catch {
-      connectionsError = describe(error)
+      if requestedPage == connectionsPage { connectionsError = describe(error) }
     }
+  }
+
+  func setConnectionsPage(_ page: Int) {
+    let target = min(max(0, page), max(0, connectionsPageCount - 1))
+    guard target != connectionsPage else { return }
+    Task { await refreshConnections(page: target) }
   }
 
   func closeConnection(_ id: String) {

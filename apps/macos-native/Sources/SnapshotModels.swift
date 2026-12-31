@@ -132,6 +132,18 @@ struct NativeStoredRemoteRuleProvider: Decodable {
 }
 
 
+/// 内核 `core.connectionPage` 的分页结果：只传当前页，避免每秒传全部连接。
+struct NativeConnectionPage: Decodable {
+  var instanceId: String?
+  var sampledAt: String?
+  var active: Int?
+  var closed: Int?
+  var matched: Int?
+  var page: Int?
+  var pageSize: Int?
+  var rows: [NativeConnectionRecord]?
+}
+
 /// 原生「连接」页使用的活跃连接记录，字段来自内核 `core.snapshot` 的 connections。
 struct NativeConnectionRecord: Decodable, Identifiable {
   var id: String

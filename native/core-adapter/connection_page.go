@@ -13,7 +13,8 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
-const connectionPageSize = 100
+const connectionPageDefaultSize = 100
+const connectionPageMaxSize = 100
 
 type connectionQuery struct {
 	Tab        string `json:"tab"`
@@ -21,6 +22,7 @@ type connectionQuery struct {
 	Sort       string `json:"sort"`
 	Descending bool   `json:"descending"`
 	Page       int    `json:"page"`
+	PageSize   int    `json:"pageSize"`
 }
 
 type connectionPage struct {
@@ -37,13 +39,21 @@ type connectionPage struct {
 // 只对当前页构造跨进程传输的数据。排序键在同一次采样中固定，避免计数器持续增长打乱顺序。
 func (e *Engine) connectionPageLocked(payload string) (connectionPage, error) {
 	var query connectionQuery
-	result := connectionPage{InstanceID: e.instanceID, SampledAt: time.Now().UTC().Format(time.RFC3339Nano), PageSize: connectionPageSize, Rows: []ConnectionRecord{}}
+	result := connectionPage{InstanceID: e.instanceID, SampledAt: time.Now().UTC().Format(time.RFC3339Nano), PageSize: connectionPageDefaultSize, Rows: []ConnectionRecord{}}
 	if err := decodePayload(payload, &query); err != nil {
 		return result, err
 	}
-	if (query.Tab != "active" && query.Tab != "closed") || query.Page < 0 || len(query.Search) > 1024 {
+	if (query.Tab != "active" && query.Tab != "closed") || query.Page < 0 || query.PageSize < 0 || len(query.Search) > 1024 {
 		return result, failure("INVALID_REQUEST", "连接筛选参数无效", false)
 	}
+	pageSize := query.PageSize
+	if pageSize == 0 {
+		pageSize = connectionPageDefaultSize
+	}
+	if pageSize > connectionPageMaxSize {
+		pageSize = connectionPageMaxSize
+	}
+	result.PageSize = pageSize
 	switch query.Sort {
 	case "time", "traffic", "upload", "download":
 	default:
@@ -112,9 +122,9 @@ func (e *Engine) connectionPageLocked(payload string) (connectionPage, error) {
 	})
 	result.Matched = len(filtered)
 	if len(filtered) != 0 {
-		result.Page = min(query.Page, (len(filtered)-1)/connectionPageSize)
-		start := result.Page * connectionPageSize
-		for _, item := range filtered[start:min(start+connectionPageSize, len(filtered))] {
+		result.Page = min(query.Page, (len(filtered)-1)/pageSize)
+		start := result.Page * pageSize
+		for _, item := range filtered[start:min(start+pageSize, len(filtered))] {
 			result.Rows = append(result.Rows, connectionRecord(item.info))
 		}
 	}

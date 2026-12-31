@@ -463,15 +463,46 @@ final class NodexSecureStore {
   private static let localCheckKeyLock = NSLock()
   private static var localCheckKey: Data?
 
+  private static var localStateKeyFileURL: URL? {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("Bix Local State", isDirectory: true)
+      .appendingPathComponent("state-key", isDirectory: false)
+  }
+
+  /// 读取权限 0600 的本机状态密钥文件；存在即使用，不访问钥匙串，避免每次启动弹授权。
+  private static func readLocalStateKeyFile() -> Data? {
+    guard let url = localStateKeyFileURL, let data = try? Data(contentsOf: url), data.count == 32 else { return nil }
+    return data
+  }
+
+  private static func writeLocalStateKeyFile(_ bytes: Data) -> Bool {
+    guard let url = localStateKeyFileURL else { return false }
+    let directory = url.deletingLastPathComponent()
+    let fileManager = FileManager.default
+    do {
+      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+      let temp = directory.appendingPathComponent(".state-key-\(UUID().uuidString)")
+      try bytes.write(to: temp, options: [.withoutOverwriting])
+      try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+      guard rename(temp.path, url.path) == 0 else { try? fileManager.removeItem(at: temp); return false }
+      return true
+    } catch { return false }
+  }
+
   private static func localCheckSecret(createIfMissing: Bool) throws -> Data {
     localCheckKeyLock.lock()
     defer { localCheckKeyLock.unlock() }
     if let localCheckKey { return localCheckKey }
+    if let fileKey = readLocalStateKeyFile() {
+      localCheckKey = fileKey
+      return fileKey
+    }
     var loginKeychain: SecKeychain?
     guard SecKeychainCopyDefault(&loginKeychain) == errSecSuccess, let loginKeychain else {
       throw NodexNativeError(code: "KEYCHAIN_UNAVAILABLE", message: "无法访问当前用户的登录钥匙串，已保留原配置")
     }
-    // 独立版和测试版共用文件式钥匙串。系统默认访问控制仍会验证应用签名，重打包后可能再次要求用户授权。
+    // 旧版密钥可能在登录钥匙串；首次读取成功后迁移到 0600 密钥文件，此后不再访问钥匙串。
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "io.github.zzgb.bix.encryption.v1", kSecAttrAccount as String: "state-key"]
     var read = query
@@ -481,6 +512,7 @@ final class NodexSecureStore {
     var result: CFTypeRef?
     let status = SecItemCopyMatching(read as CFDictionary, &result)
     if status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 {
+      _ = writeLocalStateKeyFile(bytes)
       localCheckKey = bytes
       return bytes
     }
@@ -494,23 +526,8 @@ final class NodexSecureStore {
     let randomStatus = bytes.withUnsafeMutableBytes { buffer in
       SecRandomCopyBytes(kSecRandomDefault, 32, buffer.baseAddress!)
     }
-    guard randomStatus == errSecSuccess else {
-      throw NodexNativeError(code: "KEYCHAIN_ERROR", message: "无法创建本机安全存储密钥")
-    }
-    var add = query
-    add[kSecUseKeychain as String] = loginKeychain
-    add[kSecValueData as String] = bytes
-    let addStatus = SecItemAdd(add as CFDictionary, nil)
-    if addStatus == errSecDuplicateItem {
-      result = nil
-      if SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess,
-         let existing = result as? Data, existing.count == 32 {
-        localCheckKey = existing
-        return existing
-      }
-    }
-    guard addStatus == errSecSuccess else {
-      throw NodexNativeError(code: "KEYCHAIN_ERROR", message: "无法保存本机安全存储密钥，请检查登录钥匙串权限")
+    guard randomStatus == errSecSuccess, writeLocalStateKeyFile(bytes) else {
+      throw NodexNativeError(code: "KEYCHAIN_ERROR", message: "无法创建本机安全存储密钥文件")
     }
     localCheckKey = bytes
     return bytes

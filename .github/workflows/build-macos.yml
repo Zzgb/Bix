@@ -96,7 +96,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bix-macos-${{ env.ARCH }}-signed
-          path: .cache/macos-packages/bix-macos-${{ env.ARCH }}.zip
+          path: .cache/macos-packages/bix-macos-${{ env.ARCH }}.dmg
           if-no-files-found: error
 
       - name: 创建 GitHub Release（tag）
@@ -105,7 +105,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" ".cache/macos-packages/bix-macos-${ARCH}.zip" \
+          gh release create "${GITHUB_REF_NAME}" ".cache/macos-packages/bix-macos-${ARCH}.dmg" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Bix macOS ${GITHUB_REF_NAME}" \
             --generate-notes \

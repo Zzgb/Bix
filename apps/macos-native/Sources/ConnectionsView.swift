@@ -10,7 +10,7 @@ struct ConnectionsSection: View {
         NodexSectionTitle("活跃连接")
         Spacer()
         if store.isRunning {
-          Text("\(store.connections.count) 条").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72)).monospacedDigit()
+          Text("共 \(store.connectionsActiveCount) 条 · 每页 \(store.connectionsPageSize) 条").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72)).monospacedDigit()
         }
       }
       if !store.isRunning {
@@ -31,11 +31,7 @@ struct ConnectionsSection: View {
         if store.connections.isEmpty {
           Text("当前没有活跃连接。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
         } else {
-          LazyVStack(spacing: 10) {
-            ForEach(store.connections) { row in
-              ConnectionRow(record: row, busy: store.busy) { store.closeConnection(row.id) }
-            }
-          }
+          connectionsContainer
         }
       }
     }
@@ -49,9 +45,36 @@ struct ConnectionsSection: View {
     }
   }
 
+  private var connectionsContainer: some View {
+    VStack(spacing: 0) {
+      ForEach(Array(store.connections.enumerated()), id: \.element.id) { index, row in
+        ConnectionRow(record: row, busy: store.busy) { store.closeConnection(row.id) }
+        if index < store.connections.count - 1 {
+          Divider().opacity(0.35).padding(.horizontal, 14)
+        }
+      }
+      if store.connectionsPageCount > 1 {
+        Divider().opacity(0.45)
+        HStack(spacing: 10) {
+          let start = store.connectionsPage * store.connectionsPageSize + 1
+          let end = min(store.connectionsMatchedCount, start + store.connectionsPageSize - 1)
+          Text("第 \(start)–\(end) 条，共 \(store.connectionsMatchedCount) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74)).monospacedDigit()
+          Spacer()
+          Button("上一页") { store.setConnectionsPage(store.connectionsPage - 1) }
+            .buttonStyle(.bordered).controlSize(.small).disabled(store.connectionsPage <= 0)
+          Text("第 \(store.connectionsPage + 1) / \(store.connectionsPageCount) 页").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Button("下一页") { store.setConnectionsPage(store.connectionsPage + 1) }
+            .buttonStyle(.bordered).controlSize(.small).disabled(store.connectionsPage >= store.connectionsPageCount - 1)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+      }
+    }
+    .nodexCard(padding: 0)
+  }
+
   private var summaryCard: some View {
     HStack(spacing: 24) {
-      SummaryMetric(title: "活跃连接", value: "\(store.connections.count)")
+      SummaryMetric(title: "活跃连接", value: "\(store.connectionsActiveCount)")
       SummaryMetric(title: "本次连接累计上传", value: nodexBytes(store.snapshot?.uploadTotal))
       SummaryMetric(title: "本次连接累计下载", value: nodexBytes(store.snapshot?.downloadTotal))
       Spacer()
@@ -127,6 +150,6 @@ private struct ConnectionRow: View {
         Text("已持续 \(nodexElapsed(record.startedAt))").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
       }
     }
-    .nodexCard(padding: 14)
+    .padding(.horizontal, 14).padding(.vertical, 10)
   }
 }
