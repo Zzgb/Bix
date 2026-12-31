@@ -99,7 +99,14 @@ swiftc -O -parse-as-library -swift-version 5 \
 # 4. 组装 .app：Info.plist、版本号、菜单栏图标与独立 TUN 助手
 echo '==> 组装 Nodex.app'
 cp "$root/apps/macos-native/Resources/Info.plist" "$app_dir/Contents/Info.plist"
-bundle_id="${NODEX_NATIVE_BUNDLE_ID:-app.nodex.client.macos.native}"
+personal_identity="${NODEX_NATIVE_SIGN_IDENTITY:-}"
+personal_keychain="${NODEX_NATIVE_SIGN_KEYCHAIN:-}"
+if [[ -n "$personal_identity" ]]; then
+  bundle_id="${NODEX_NATIVE_BUNDLE_ID:-app.nodex.client.macos}"
+  [[ "$bundle_id" == "app.nodex.client.macos" ]] || fail '个人签名构建的 Bundle ID 必须与 helper 信任的 HostID 一致：app.nodex.client.macos'
+else
+  bundle_id="${NODEX_NATIVE_BUNDLE_ID:-app.nodex.client.macos.native}"
+fi
 marketing_version="$("$NODE_BINARY" -p 'require(process.argv[1]).storeVersion || "0.1.0"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 0.1.0)"
 build_version="$("$NODE_BINARY" -p 'require(process.argv[1]).appleBuild || "1"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" "$app_dir/Contents/Info.plist"
@@ -150,11 +157,29 @@ clang_bin="$(xcrun --sdk macosx -f clang)"
 install -m 755 "$helper_dir/nodex-mactun" "$app_dir/Contents/MacOS/nodex-mactun"
 install -m 755 "$helper_dir/nodex-updater" "$app_dir/Contents/MacOS/nodex-updater"
 
-# 5. ad-hoc 签名（未使用发布证书；Apple 芯片可直接运行本机构建）
-codesign --force --sign - --timestamp=none "$app_dir/Contents/MacOS/nodex-mactun"
-codesign --force --sign - --timestamp=none "$app_dir/Contents/MacOS/nodex-updater"
-codesign --force --deep --sign - --timestamp=none "$app_dir"
-codesign --verify --strict --deep "$app_dir"
+# 5. 签名：个人自用分支可使用自己的本地证书；未提供时仍为 ad-hoc 未签名检查包
+helper_revision="$(tr -d '\r\n' < "$root/native/core-adapter/internal/mactun/revision")"
+if [[ -n "$personal_identity" ]]; then
+  [[ "$personal_identity" =~ ^[0-9A-Fa-f]{40}$ ]] || fail '个人签名证书 SHA-1 指纹无效'
+  [[ -n "$personal_keychain" && -f "$personal_keychain" ]] || fail '未找到个人签名钥匙串，请先运行 scripts/setup-macos-personal-signing.sh'
+  if [[ -n "${NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE:-}" ]]; then
+    security unlock-keychain -p "$(cat "$NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE")" "$personal_keychain" >/dev/null
+  fi
+  codesign --force --sign "$personal_identity" --keychain "$personal_keychain" --timestamp=none \
+    --identifier "app.nodex.client.macos.mactun.v$helper_revision" "$app_dir/Contents/MacOS/nodex-mactun"
+  codesign --force --sign "$personal_identity" --keychain "$personal_keychain" --timestamp=none \
+    --identifier "app.nodex.client.macos.updater" "$app_dir/Contents/MacOS/nodex-updater"
+  codesign --force --sign "$personal_identity" --keychain "$personal_keychain" --timestamp=none "$app_dir"
+  codesign --verify --strict --deep "$app_dir"
+  codesign --verify --strict -R="identifier \"app.nodex.client.macos\" and certificate leaf = H\"$personal_identity\"" "$app_dir"
+  codesign --verify --strict -R="identifier \"app.nodex.client.macos.mactun.v$helper_revision\" and certificate leaf = H\"$personal_identity\"" "$app_dir/Contents/MacOS/nodex-mactun"
+  echo "个人签名校验通过：$personal_identity"
+else
+  codesign --force --sign - --timestamp=none "$app_dir/Contents/MacOS/nodex-mactun"
+  codesign --force --sign - --timestamp=none "$app_dir/Contents/MacOS/nodex-updater"
+  codesign --force --deep --sign - --timestamp=none "$app_dir"
+  codesign --verify --strict --deep "$app_dir"
+fi
 
 # 6. 打包 DMG
 echo '==> 生成 DMG'
@@ -165,11 +190,18 @@ ditto "$app_dir" "$payload/Nodex.app"
 ln -s /Applications "$payload/Applications"
 payload_kib="$(du -sk "$payload" | cut -f1)"
 image_size_mib=$(((payload_kib + 1023) / 1024 + 128))
-image="$cache/nodex-native-macos-$arch-unsigned.dmg"
+if [[ -n "$personal_identity" ]]; then
+  package_name="nodex-personal-macos-$arch.dmg"
+  volume_name='Nodex 个人签名自用版'
+else
+  package_name="nodex-native-macos-$arch-unsigned.dmg"
+  volume_name='Nodex 原生版（未签名）'
+fi
+image="$cache/$package_name"
 rm -f -- "$image"
-hdiutil create -size "${image_size_mib}m" -format UDZO -volname 'Nodex 原生版（未签名）' -srcfolder "$payload" "$image" >/dev/null
+hdiutil create -size "${image_size_mib}m" -format UDZO -volname "$volume_name" -srcfolder "$payload" "$image" >/dev/null
 output_dir="$root/.cache/macos-packages"
 mkdir -p "$output_dir"
-final="$output_dir/nodex-native-macos-$arch-unsigned.dmg"
+final="$output_dir/$package_name"
 mv -f -- "$image" "$final"
 printf '%s\n' "$final"
