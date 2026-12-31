@@ -23,9 +23,15 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var foregroundObserver: NSObjectProtocol?
   private var dockPreferenceObserver: AnyCancellable?
   private var pendingWindowPresentation = false
+  private let applicationIcon: NSImage? = {
+    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let image = NSImage(contentsOf: url) { return image }
+    if let url = Bundle.main.url(forResource: "AppIcon-1024", withExtension: "png"), let image = NSImage(contentsOf: url) { return image }
+    return nil
+  }()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
+    if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
     buildMainMenu()
     NodexAppearance.apply(DisplayPreferences.shared.appearanceMode)
     CoreStore.shared.startPolling()
@@ -72,6 +78,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     let shouldShowDock = !preference || openAndVisible || minimized
     let target: NSApplication.ActivationPolicy = shouldShowDock ? .regular : .accessory
     guard NSApp.activationPolicy() != target else { return }
+    if target == .regular, let applicationIcon { NSApp.applicationIconImage = applicationIcon }
     NSApp.setActivationPolicy(target)
   }
 
@@ -92,6 +99,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       // 先切回 regular，留 ~150ms 让 Dock 创建图标，再激活并显示窗口。
       if !pendingWindowPresentation {
         pendingWindowPresentation = true
+        if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
         NSApp.setActivationPolicy(.regular)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
           self?.pendingWindowPresentation = false
@@ -104,6 +112,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   private func presentMainWindowNow() {
+    if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     if NSApp.isHidden { NSApp.unhide(nil) }
     if mainWindow == nil { mainWindow = makeMainWindow() }
