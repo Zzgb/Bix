@@ -307,25 +307,6 @@ struct RulesView: View {
       } else {
         Text("未命中具体规则（按默认策略处理）。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.8))
       }
-      if let steps = result.steps, !steps.isEmpty {
-        Divider().opacity(0.4)
-        Text("匹配过程").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
-        VStack(spacing: 0) {
-          ForEach(Array(steps.prefix(12).enumerated()), id: \.offset) { position, step in
-            HStack(spacing: 8) {
-              Text(step.index.map { String($0 + 1) } ?? "—").font(.system(size: 11, design: .monospaced)).foregroundStyle(.primary.opacity(0.6)).frame(width: 34, alignment: .trailing)
-              Text(step.type ?? "").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Color.accentColor).padding(.horizontal, 6).padding(.vertical, 2).background(Color.accentColor.opacity(0.13), in: Capsule())
-              Text("\(step.payload ?? "") → \(step.adapter ?? "")").font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
-              Spacer(minLength: 4)
-              Text((step.status ?? "").lowercased().contains("match") || step.status == "hit" ? "命中" : (step.status ?? "")).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            if position < min(steps.count, 12) - 1 { Divider().opacity(0.28).padding(.leading, 46) }
-          }
-        }
-        .nodexCard(padding: 0)
-        if steps.count > 12 { Text("仅显示前 12 条匹配步骤。").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)) }
-      }
     }
     .nodexCard()
   }

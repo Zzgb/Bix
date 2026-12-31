@@ -27,7 +27,7 @@ struct ConnectionsSection: View {
         if let error = store.connectionsError {
           NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取连接失败：\(error)", tint: .orange)
         }
-        summaryCard
+        metricsRow
         if store.connections.isEmpty {
           Text("当前没有活跃连接。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
         } else {
@@ -45,20 +45,77 @@ struct ConnectionsSection: View {
     }
   }
 
+  /// 两个自适应宽度的胶囊：第一个合并上传/下载（终端命令作为条件子项），第二个显示活跃连接数。
+  private var metricsRow: some View {
+    HStack(alignment: .top, spacing: 10) {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 10) {
+          Text("↑ 上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+          Text(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil))
+            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
+          Text("↓ 下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+          Text(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil))
+            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+        }
+        if store.showsTerminalCommand {
+          HStack(spacing: 7) {
+            Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+            Text("终端代理命令").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Button("复制命令") { store.copyTerminalCommand() }
+              .buttonStyle(.bordered).controlSize(.small)
+          }
+          .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 3)
+          .background(Capsule().fill(NodexTheme.subtleFill))
+          .help(store.terminalCommand ?? "未开启 TUN 模式时终端流量不经过代理，需要使用终端代理命令")
+        }
+      }
+      .padding(.horizontal, 14).padding(.vertical, 8)
+      .fixedSize(horizontal: true, vertical: false)
+      .background(
+        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(NodexTheme.cardBackground)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1)
+      )
+
+      HStack(spacing: 7) {
+        Image(systemName: "link.circle.fill").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.accentColor)
+        Text("活跃连接").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+        Text("\(store.connectionsActiveCount)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+      }
+      .padding(.horizontal, 14).padding(.vertical, 8)
+      .fixedSize(horizontal: true, vertical: false)
+      .background(Capsule().fill(NodexTheme.cardBackground))
+      .overlay(Capsule().strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
+      Spacer(minLength: 0)
+    }
+  }
+
   private var connectionsContainer: some View {
     VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Image(systemName: "list.bullet.rectangle").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+        Text("活跃连接列表").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
+        Spacer()
+        Text("每页 \(store.connectionsPageSize) 条").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
+      }
+      .padding(.horizontal, 14).padding(.vertical, 8)
+      .background(NodexTheme.subtleFill)
+      Divider().opacity(0.5)
       ForEach(Array(store.connections.enumerated()), id: \.element.id) { index, row in
         ConnectionRow(record: row, busy: store.busy) { store.closeConnection(row.id) }
         if index < store.connections.count - 1 {
-          Divider().opacity(0.35).padding(.horizontal, 14)
+          Divider().opacity(0.4).padding(.horizontal, 14)
         }
       }
       if store.connectionsPageCount > 1 {
-        Divider().opacity(0.45)
+        Divider().opacity(0.5)
         HStack(spacing: 10) {
           let start = store.connectionsPage * store.connectionsPageSize + 1
           let end = min(store.connectionsMatchedCount, start + store.connectionsPageSize - 1)
-          Text("第 \(start)–\(end) 条，共 \(store.connectionsMatchedCount) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74)).monospacedDigit()
+          Text("第 \(start)–\(end) 条，共 \(store.connectionsMatchedCount) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).monospacedDigit()
           Spacer()
           Button("上一页") { store.setConnectionsPage(store.connectionsPage - 1) }
             .buttonStyle(.bordered).controlSize(.small).disabled(store.connectionsPage <= 0)
@@ -67,31 +124,13 @@ struct ConnectionsSection: View {
             .buttonStyle(.bordered).controlSize(.small).disabled(store.connectionsPage >= store.connectionsPageCount - 1)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(NodexTheme.subtleFill.opacity(0.7))
       }
     }
-    .nodexCard(padding: 0)
-  }
-
-  private var summaryCard: some View {
-    HStack(spacing: 24) {
-      SummaryMetric(title: "活跃连接", value: "\(store.connectionsActiveCount)")
-      SummaryMetric(title: "本次连接累计上传", value: nodexBytes(store.snapshot?.uploadTotal))
-      SummaryMetric(title: "本次连接累计下载", value: nodexBytes(store.snapshot?.downloadTotal))
-      Spacer()
-    }
-    .nodexCard()
-  }
-}
-
-private struct SummaryMetric: View {
-  let title: String
-  let value: String
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.72))
-      Text(value).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(.primary).monospacedDigit()
-    }
+    .background(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).fill(NodexTheme.cardBackground))
+    .clipShape(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1.4))
+    .shadow(color: Color.black.opacity(0.07), radius: 8, x: 0, y: 2)
   }
 }
 

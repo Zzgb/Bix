@@ -25,7 +25,7 @@ struct NodesView: View {
   }
 
   var body: some View {
-    PageScaffold(title: "节点", subtitle: "选择订阅、策略组与节点") {
+    PageScaffold(title: "节点", subtitle: "当前订阅的策略组与节点") {
       notices
       airportCard
       if store.busy || store.isChanging {
@@ -72,23 +72,19 @@ struct NodesView: View {
   }
 
   private var airportCard: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        NodexSectionTitle("选择订阅")
-        Spacer()
-        Button("链式节点…") { model.showingChains = true }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-          .disabled(store.activeProfile == nil)
+    HStack(alignment: .center, spacing: 12) {
+      Image(systemName: "tray.full.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.accentColor)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("当前订阅").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.68))
+        Text(store.profiles.isEmpty ? "尚未导入订阅" : store.airportName)
+          .font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+        Text("切换订阅请到「订阅」页").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
       }
-      if store.profiles.isEmpty {
-        Text("尚未导入订阅。")
-          .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.8))
-      } else {
-        FlowChips(items: store.profiles.map { ChipItem(id: $0.id, label: $0.name) }, selectedId: store.activeProfileId) { id in
-          store.activateProfile(id)
-        }
-      }
+      Spacer(minLength: 12)
+      Button("链式节点…") { model.showingChains = true }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(store.activeProfile == nil)
     }
     .nodexCard()
   }

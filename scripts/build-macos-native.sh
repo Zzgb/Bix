@@ -97,8 +97,8 @@ swiftc -O -parse-as-library -swift-version 5 \
 
 echo '==> 组装 Bix.app'
 cp "$root/apps/macos-native/Resources/Info.plist" "$app_dir/Contents/Info.plist"
-marketing_version="$("$NODE_BINARY" -p 'require(process.argv[1]).storeVersion || "0.1.0"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 0.1.0)"
-build_version="$("$NODE_BINARY" -p 'require(process.argv[1]).appleBuild || "1"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 1)"
+marketing_version="$("$NODE_BINARY" -p 'require(process.argv[1]).bixVersion || "0.1.0"' "$root/apps/macos-native/Resources/version.json" 2>/dev/null || echo 0.1.0)"
+build_version="$("$NODE_BINARY" -p 'require(process.argv[1]).bixBuild || "1"' "$root/apps/macos-native/Resources/version.json" 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" "$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $marketing_version" "$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_version" "$app_dir/Contents/Info.plist"

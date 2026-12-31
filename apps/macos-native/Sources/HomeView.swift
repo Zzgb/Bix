@@ -11,7 +11,6 @@ struct HomeView: View {
       heroCard
       trafficRow
       ConnectionsSection()
-      terminalCard
     }
   }
 
@@ -79,36 +78,6 @@ struct HomeView: View {
       TrafficTile(title: "下载", symbol: "arrow.down", rate: store.downloadRateText,
                   total: store.isRunning ? nodexBytes(store.snapshot?.downloadTotal) : "—",
                   peak: store.isRunning ? nodexBytes(store.snapshot?.downPeak, suffix: "/s") : "—", tint: .green)
-    }
-  }
-
-  @ViewBuilder private var terminalCard: some View {
-    if store.showsTerminalCommand {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack {
-          NodexSectionTitle("终端代理命令")
-          Spacer()
-          Button("复制命令") { store.copyTerminalCommand() }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        if let command = store.terminalCommand {
-          Text(command)
-            .font(.system(size: 11.5, design: .monospaced))
-            .foregroundStyle(.primary)
-            .textSelection(.enabled)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-        } else {
-          Text("已连接，但本机 HTTP / SOCKS 端口当前不可用，无法生成终端代理命令。")
-            .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.78))
-        }
-        Text("未开启TUN模式时终端流量不经过代理，需要使用终端代理命令")
-          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72))
-      }
-      .nodexCard()
     }
   }
 

@@ -212,6 +212,7 @@ func (e *Engine) trafficCommandLocked(method, payload string) (trafficResult, er
 		Days          int      `json:"days"`
 		Page          int      `json:"page"`
 		RetentionDays *int     `json:"retentionDays"`
+		All           bool     `json:"all"`
 	}
 	if err := decodePayload(payload, &options); err != nil {
 		return trafficResult{}, err
@@ -220,8 +221,11 @@ func (e *Engine) trafficCommandLocked(method, payload string) (trafficResult, er
 		return trafficResult{}, failure("INVALID_REQUEST", "流量统计区间或页码无效", false)
 	}
 	clear := method == "traffic.clear"
-	if clear && len(options.ProfileIDs) == 0 {
+	if clear && len(options.ProfileIDs) == 0 && !options.All {
 		return trafficResult{}, failure("INVALID_REQUEST", "请先选择需清空的订阅", false)
+	}
+	if clear && options.All {
+		options.ProfileIDs = nil
 	}
 	for _, profile := range options.ProfileIDs {
 		if !validTrafficProfile(profile) {

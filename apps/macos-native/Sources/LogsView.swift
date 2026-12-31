@@ -4,12 +4,15 @@ import SwiftUI
 @MainActor
 private final class LogsViewModel: ObservableObject {
   @Published var filter: String = "all"
+  @Published var page: Int = 0
+  @Published var showClearConfirm = false
 }
 
 /// 运行日志区块（嵌入「日志与统计」页）：实时读取内核日志，支持级别过滤与清空。
 struct LogsContent: View {
   @EnvironmentObject private var store: CoreStore
   @StateObject private var model = LogsViewModel()
+  private let pageSize = 20
 
   private var filtered: [NativeLogRecord] {
     store.logs.filter { record in
@@ -23,6 +26,13 @@ struct LogsContent: View {
     }
   }
 
+  private var pageCount: Int { max(1, Int(ceil(Double(filtered.count) / Double(pageSize)))) }
+  private var safePage: Int { min(max(model.page, 0), pageCount - 1) }
+  private var pagedLogs: [NativeLogRecord] {
+    let start = safePage * pageSize
+    return Array(filtered.dropFirst(start).prefix(pageSize))
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       notices
@@ -34,6 +44,14 @@ struct LogsContent: View {
       }
     }
     .onDisappear { store.clearLogsCache() }
+    .onChange(of: model.filter) { _, _ in model.page = 0 }
+    .onChange(of: filtered.count) { _, _ in if model.page >= pageCount { model.page = max(0, pageCount - 1) } }
+    .alert("清空全部运行日志？", isPresented: $model.showClearConfirm) {
+      Button("取消", role: .cancel) {}
+      Button("清空日志", role: .destructive) { store.clearLogs() }
+    } message: {
+      Text("将删除全部运行日志且无法恢复。")
+    }
     .task(id: store.isInteractive) {
       guard store.isInteractive else { return }
       while !Task.isCancelled, store.isInteractive {
@@ -63,22 +81,51 @@ struct LogsContent: View {
       .pickerStyle(.segmented)
       .labelsHidden()
       .frame(maxWidth: 320)
-      Text("共 \(store.logs.count) 条 · 每 2 秒自动刷新")
+      Text("共 \(filtered.count) 条可见 · 每页 \(pageSize) 条 · 每 2 秒自动刷新")
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74))
       Spacer()
       Button("刷新") { Task { await store.refreshLogs() } }.buttonStyle(.bordered).controlSize(.small)
-      Button("清空日志") { store.clearLogs() }.buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+      Button("清空日志") { model.showClearConfirm = true }.buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
     }
   }
 
   private var logList: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(filtered.enumerated()), id: \.offset) { _, record in
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Image(systemName: "doc.text.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+        Text("运行日志（最近 \(store.logs.count) 条）").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
+        Spacer()
+        Text("每页 \(pageSize) 条").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
+      }
+      .padding(.horizontal, 14).padding(.vertical, 8)
+      .background(NodexTheme.subtleFill)
+      Divider().opacity(0.5)
+      ForEach(Array(pagedLogs.enumerated()), id: \.offset) { _, record in
         LogRow(record: record)
-        if record.id != filtered.last?.id { Divider().opacity(0.35).padding(.vertical, 7) }
+          .padding(.horizontal, 14).padding(.vertical, 8)
+        if record.id != pagedLogs.last?.id { Divider().opacity(0.4).padding(.horizontal, 14) }
+      }
+      if pageCount > 1 {
+        Divider().opacity(0.5)
+        HStack(spacing: 10) {
+          let start = safePage * pageSize + 1
+          let end = min(filtered.count, start + pageSize - 1)
+          Text("第 \(start)–\(end) 条，共 \(filtered.count) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).monospacedDigit()
+          Spacer()
+          Button("上一页") { model.page = max(0, safePage - 1) }
+            .buttonStyle(.bordered).controlSize(.small).disabled(safePage <= 0)
+          Text("第 \(safePage + 1) / \(pageCount) 页").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Button("下一页") { model.page = min(pageCount - 1, safePage + 1) }
+            .buttonStyle(.bordered).controlSize(.small).disabled(safePage >= pageCount - 1)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(NodexTheme.subtleFill.opacity(0.7))
       }
     }
-    .nodexCard(padding: 14)
+    .background(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).fill(NodexTheme.cardBackground))
+    .clipShape(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: NodexTheme.cardRadius, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1.4))
+    .shadow(color: Color.black.opacity(0.07), radius: 8, x: 0, y: 2)
   }
 }
 

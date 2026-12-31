@@ -28,7 +28,7 @@ enum AppPage: String, CaseIterable, Identifiable {
     case .home: return "house.fill"
     case .nodes: return "network"
     case .profiles: return "square.stack.fill"
-    case .rules: return "list.bullet.indent"
+    case .rules: return "list.bullet"
     case .logsStats: return "chart.bar.fill"
     case .settings: return "gearshape.fill"
     }

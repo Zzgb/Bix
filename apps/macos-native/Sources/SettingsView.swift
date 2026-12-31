@@ -30,6 +30,8 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 private final class SettingsViewModel: ObservableObject {
   @Published var section: SettingsSection = .menuBar
   @Published var browserBundle = "com.apple.safari"
+  @Published var showClearLogsConfirm = false
+  @Published var showClearStatsConfirm = false
 
   var installedBrowsers: [BrowserAutomationTarget] {
     BrowserAutomationTarget.supported.filter { target in
@@ -43,6 +45,7 @@ struct SettingsView: View {
   @EnvironmentObject private var store: CoreStore
   @EnvironmentObject private var prefs: DisplayPreferences
   @StateObject private var model = SettingsViewModel()
+  @StateObject private var updateChecker = UpdateChecker()
 
   var body: some View {
     HStack(spacing: 0) {
@@ -52,6 +55,10 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
           detailHeader
           detailContent
+            .id(model.section)
+            .task(id: model.section) {
+              if model.section == .general { await store.refreshTrafficRetention() }
+            }
         }
         .padding(.horizontal, 26)
         .padding(.top, 36)
@@ -115,7 +122,7 @@ struct SettingsView: View {
   private var detailSubtitle: String {
     switch model.section {
     case .menuBar: return "菜单栏面板显示内容与快捷入口"
-    case .general: return "内存保护、订阅更新、启动、外观与权限"
+    case .general: return "内存保护、订阅更新、连接分页、统计保存、数据清理与外观权限"
     case .about: return "版本、内核与当前订阅"
     }
   }
@@ -308,6 +315,58 @@ struct SettingsView: View {
       )
       .nodexCard()
 
+      // 3.5 连接分页、统计保存时长与数据清理
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .center, spacing: 14) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("活跃连接每页条数").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Text("首页活跃连接容器每页展示 5 条或 10 条").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          }
+          Spacer(minLength: 12)
+          Picker("活跃连接每页条数", selection: Binding(get: { store.connectionsPageSize }, set: { store.setConnectionsPageSize($0) })) {
+            Text("5 条").tag(5)
+            Text("10 条").tag(10)
+          }
+          .pickerStyle(.segmented).labelsHidden().frame(width: 156)
+        }
+        Divider().opacity(0.4)
+        HStack(alignment: .center, spacing: 14) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("统计记录保存时长").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Text("本地流量日汇总最多保留天数（超过会清理更早记录；最长 180 天）").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          }
+          Spacer(minLength: 12)
+          Picker("统计记录保存时长", selection: Binding(get: { store.trafficRetentionDays }, set: { store.setTrafficRetentionDays($0) })) {
+            ForEach([7, 30, 90, 180], id: \.self) { days in Text("\(days) 天").tag(days) }
+            if !([7, 30, 90, 180].contains(store.trafficRetentionDays)) {
+              Text("\(store.trafficRetentionDays) 天").tag(store.trafficRetentionDays)
+            }
+          }
+          .labelsHidden().pickerStyle(.menu).frame(width: 130).disabled(store.busy)
+        }
+        Divider().opacity(0.4)
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("数据清理").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Text("手动清空本机运行日志或全部统计记录，操作前会二次确认").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          }
+          Spacer(minLength: 12)
+          Button("清空运行日志") { model.showClearLogsConfirm = true }
+            .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+            .alert("确认清空运行日志？", isPresented: $model.showClearLogsConfirm) {
+              Button("取消", role: .cancel) {}
+              Button("清空日志", role: .destructive) { store.clearLogs() }
+            } message: { Text("将删除全部运行日志且无法恢复。") }
+          Button("清空统计记录") { model.showClearStatsConfirm = true }
+            .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+            .alert("确认清空全部统计记录？", isPresented: $model.showClearStatsConfirm) {
+              Button("取消", role: .cancel) {}
+              Button("清空统计", role: .destructive) { store.clearAllStatistics() }
+            } message: { Text("将删除所有订阅的本地流量统计历史且无法恢复。") }
+        }
+      }
+      .nodexCard()
+
       // 4. 外观模式
       HStack(alignment: .center, spacing: 14) {
         VStack(alignment: .leading, spacing: 2) {
@@ -339,6 +398,22 @@ struct SettingsView: View {
         .font(.system(size: 11.5))
         .foregroundStyle(.primary.opacity(0.72))
         .padding(.top, 2)
+      Divider().opacity(0.4).padding(.vertical, 4)
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/NodeX") 的 Release 判断是否有新版本").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+        }
+        Spacer(minLength: 12)
+        if let url = updateChecker.releaseURL {
+          Button("打开 GitHub 发布页") { NSWorkspace.shared.open(url) }.buttonStyle(.bordered).controlSize(.small)
+        }
+        Button(updateChecker.checking ? "检查中…" : "检查更新") { updateChecker.check() }
+          .buttonStyle(.borderedProminent).controlSize(.small).disabled(updateChecker.checking)
+      }
+      if let status = updateChecker.status {
+        NodexNotice(symbol: status.contains("失败") ? "exclamationmark.triangle.fill" : (status.contains("发现新版本") ? "arrow.up.circle.fill" : "checkmark.circle.fill"), text: status, tint: status.contains("失败") ? .orange : (status.contains("发现新版本") ? .green : .accentColor))
+      }
     }
     .nodexCard()
   }

@@ -373,25 +373,47 @@ private struct NodeCascadePanel: View {
         if group.nodeNames.isEmpty {
           CascadeEmpty(text: readyOffline ? "外置节点需连接后获取" : "此策略组没有可选节点")
         } else {
-          LazyVStack(spacing: 3) {
-            ForEach(group.nodeNames, id: \.self) { name in
-              CascadeRow(
-                title: name,
-                detail: name == group.displayedNow ? (readyOffline ? "当前预选" : "当前节点") : nil,
-                selected: name == group.displayedNow,
-                showsChevron: false,
-                latency: store.latencyState(for: name)
-              ) {
-                if store.isRunning {
-                  store.selectNode(group: group.name, node: name)
-                } else {
-                  store.selectOfflineNode(group: group.name, node: name)
-                }
-                // 选择后保持菜单打开，等用户自行关闭；关闭面板时再收起三级侧栏。
+          VStack(spacing: 4) {
+            HStack(spacing: 6) {
+              Button("测速本组") { store.testNodeLatencies(names: group.nodeNames) }
+                .buttonStyle(.bordered).controlSize(.mini)
+                .disabled(!store.isRunning || store.latencyBatchRunning)
+              Button("全部") { store.testAllNodeLatencies() }
+                .buttonStyle(.bordered).controlSize(.mini)
+                .disabled(!store.isRunning || store.latencyBatchRunning)
+              Spacer(minLength: 2)
+              if store.latencyBatchRunning {
+                Text("\(store.latencyBatchDone)/\(store.latencyBatchTotal)")
+                  .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72)).monospacedDigit()
+              } else if !store.isRunning {
+                Text("连接后可测速").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.primary.opacity(0.62))
               }
             }
+            .padding(.horizontal, 8).padding(.top, 6)
+            LazyVStack(spacing: 3) {
+              ForEach(group.nodeNames, id: \.self) { name in
+                CascadeRow(
+                  title: name,
+                  detail: name == group.displayedNow ? (readyOffline ? "当前预选" : "当前节点") : nil,
+                  selected: name == group.displayedNow,
+                  showsChevron: false,
+                  latency: store.latencyState(for: name)
+                ) {
+                  if store.isRunning {
+                    store.selectNode(group: group.name, node: name)
+                  } else {
+                    store.selectOfflineNode(group: group.name, node: name)
+                  }
+                  // 选择后保持菜单打开，等用户自行关闭；关闭面板时再收起三级侧栏。
+                }
+                .contextMenu {
+                  Button("测速此节点") { store.testNodeLatency(name) }
+                    .disabled(!store.isRunning || store.latencyBatchRunning || !NodeLatencyDefaults.isTestableNode(name))
+                }
+              }
+            }
+            .padding(6)
           }
-          .padding(6)
         }
       } else if isCurrent, store.state == "error" {
         CascadeFailure(message: store.toast ?? "加载失败", retry: nil)

@@ -153,8 +153,12 @@ func (e *Engine) updateTrafficLocked(now time.Time, profiles []string, clear boo
 			cutoff := now.AddDate(0, 0, 1-store.RetentionDays).Format(trafficDate)
 			pruned := store.Profiles.prune(cutoff)
 			if clear {
-				for _, profile := range profiles {
-					delete(store.Profiles, profile)
+				if len(profiles) == 0 {
+					store.Profiles = make(trafficHistory)
+				} else {
+					for _, profile := range profiles {
+						delete(store.Profiles, profile)
+					}
 				}
 			}
 			// 只在确有裁剪或清空时遍历桶名，删除前先退出迭代器。

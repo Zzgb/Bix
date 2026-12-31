@@ -30,8 +30,10 @@ final class CoreStore: ObservableObject {
   @Published private(set) var connectionsClosedCount = 0
   @Published private(set) var connectionsMatchedCount = 0
   @Published private(set) var connectionsPage = 0
-  @Published private(set) var connectionsPageSize = 20
+  @Published private(set) var connectionsPageSize = 10
   var connectionsPageCount: Int { max(1, Int(ceil(Double(connectionsMatchedCount) / Double(max(1, connectionsPageSize))))) }
+  @Published private(set) var trafficRetentionDays = 7
+  private let connectionPageSizeKey = "nodex.native.connections.page-size"
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -122,6 +124,8 @@ final class CoreStore: ObservableObject {
     loadCustomRules()
     loadProxyChains()
     loadDesktopNetworkPreferences()
+    let savedPageSize = UserDefaults.standard.integer(forKey: connectionPageSizeKey)
+    connectionsPageSize = (savedPageSize == 5 || savedPageSize == 10) ? savedPageSize : 10
     loadAutoUpdateSettings()
     if UserDefaults.standard.object(forKey: memoryGuardEnabledKey) != nil {
       memoryGuardEnabled = UserDefaults.standard.bool(forKey: memoryGuardEnabledKey)
@@ -1217,7 +1221,7 @@ final class CoreStore: ObservableObject {
     let requestedPage = connectionsPage
     do {
       let raw = try await vpn.request("core.connectionPage", [
-        "tab": "active", "sort": "time", "descending": true, "page": requestedPage, "pageSize": 20,
+        "tab": "active", "sort": "time", "descending": true, "page": requestedPage, "pageSize": connectionsPageSize,
       ])
       guard let dictionary = raw as? [String: Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: dictionary)
@@ -1228,7 +1232,6 @@ final class CoreStore: ObservableObject {
       connectionsClosedCount = decoded.closed ?? 0
       connectionsMatchedCount = decoded.matched ?? connections.count
       connectionsPage = decoded.page ?? requestedPage
-      connectionsPageSize = max(1, decoded.pageSize ?? 20)
       connectionsError = nil
     } catch {
       if requestedPage == connectionsPage { connectionsError = describe(error) }
@@ -1239,6 +1242,14 @@ final class CoreStore: ObservableObject {
     let target = min(max(0, page), max(0, connectionsPageCount - 1))
     guard target != connectionsPage else { return }
     Task { await refreshConnections(page: target) }
+  }
+
+  func setConnectionsPageSize(_ size: Int) {
+    guard size == 5 || size == 10 else { return }
+    connectionsPageSize = size
+    connectionsPage = 0
+    UserDefaults.standard.set(size, forKey: connectionPageSizeKey)
+    if isRunning { Task { await refreshConnections(page: 0) } }
   }
 
   func closeConnection(_ id: String) {
@@ -1292,22 +1303,84 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  /// 读取当前配置的日汇总与目标域名排行。
-  func refreshStatistics(days: Int, page: Int = 1, profileId: String? = nil) async {
-    let targetId = profileId ?? activeProfile?.id
-    guard let profile = profiles.first(where: { $0.id == targetId }) ?? activeProfile else {
+  /// 读取日汇总与目标域名排行；allProfiles 为 true 时传入全部订阅 ID 由内核聚合。
+  func refreshStatistics(days: Int, page: Int = 1, profileId: String? = nil, allProfiles: Bool = false) async {
+    let targets: [NativeStoredProfile]
+    if allProfiles {
+      targets = profiles
+    } else {
+      let targetId = profileId ?? activeProfile?.id
+      if let profile = profiles.first(where: { $0.id == targetId }) ?? activeProfile { targets = [profile] } else { targets = [] }
+    }
+    guard !targets.isEmpty else {
       statistics = nil
-      statisticsError = "尚未选择订阅"
+      statisticsError = allProfiles ? "尚未导入任何订阅" : "尚未选择订阅"
       return
     }
     do {
-      let raw = try await vpn.traffic("traffic.get", ["profileIds": [profile.id], "days": days, "page": page])
+      let ids = targets.map(\.id)
+      let raw = try await vpn.traffic("traffic.get", ["profileIds": ids, "days": days, "page": page])
       guard let dictionary = raw as? [String: Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: dictionary)
-      statistics = try JSONDecoder().decode(NativeTrafficResult.self, from: data)
+      let decoded = try JSONDecoder().decode(NativeTrafficResult.self, from: data)
+      statistics = decoded
+      if let retention = decoded.retentionDays, retention != trafficRetentionDays { trafficRetentionDays = retention }
       statisticsError = nil
     } catch {
       statisticsError = describe(error)
+    }
+  }
+
+  /// 从内核读取当前流量保留天数（不依赖统计页是否打开）。
+  func refreshTrafficRetention() async {
+    do {
+      let raw = try await vpn.traffic("traffic.get", ["profileIds": [], "days": 0])
+      guard let dictionary = raw as? [String: Any] else { return }
+      let data = try JSONSerialization.data(withJSONObject: dictionary)
+      let decoded = try JSONDecoder().decode(NativeTrafficResult.self, from: data)
+      if let retention = decoded.retentionDays { trafficRetentionDays = retention }
+    } catch {
+      // 读取保留天数失败不打断设置页其他功能。
+    }
+  }
+
+  func setTrafficRetentionDays(_ days: Int) {
+    guard (1...180).contains(days), !busy else { return }
+    Task {
+      busy = true
+      defer { busy = false }
+      do {
+        let raw = try await vpn.traffic("traffic.retention", ["retentionDays": days])
+        if let dictionary = raw as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: dictionary),
+           let decoded = try? JSONDecoder().decode(NativeTrafficResult.self, from: data) {
+          trafficRetentionDays = decoded.retentionDays ?? days
+        } else {
+          trafficRetentionDays = days
+        }
+        statistics = nil
+        trafficFetchedAt = nil
+        flash("统计记录保存时长已设为 \(trafficRetentionDays) 天")
+      } catch {
+        flash("设置统计保存时长失败：\(describe(error))")
+      }
+    }
+  }
+
+  /// 清空全部订阅（含历史遗留）的本地流量统计记录。
+  func clearAllStatistics() {
+    guard !busy else { return }
+    Task {
+      busy = true
+      defer { busy = false }
+      do {
+        _ = try await vpn.traffic("traffic.clear", ["all": true])
+        statistics = nil
+        statisticsError = nil
+        trafficFetchedAt = nil
+        flash("统计记录已清空")
+      } catch {
+        flash("清空统计记录失败：\(describe(error))")
+      }
     }
   }
 

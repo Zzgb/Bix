@@ -12,12 +12,16 @@ struct StatisticsContent: View {
   @EnvironmentObject private var store: CoreStore
   @StateObject private var model = StatisticsViewModel()
 
+  private static let allProfilesTag = "__all__"
   private var result: NativeTrafficResult? { store.statistics }
+  private var isAllProfiles: Bool { model.selectedProfileId == Self.allProfilesTag }
   private var effectiveProfileId: String? {
+    if isAllProfiles { return nil }
     if let selected = model.selectedProfileId, store.profiles.contains(where: { $0.id == selected }) { return selected }
     return store.activeProfileId
   }
   private var effectiveProfileName: String {
+    if isAllProfiles { return "全部订阅（\(store.profiles.count) 个）" }
     if let id = effectiveProfileId, let profile = store.profiles.first(where: { $0.id == id }) { return profile.name }
     return store.airportName
   }
@@ -64,10 +68,10 @@ struct StatisticsContent: View {
       }
     }
     .onDisappear { store.clearStatisticsCache() }
-    .task(id: "\(effectiveProfileId ?? "")-\(model.days)-\(store.isInteractive)") {
+    .task(id: "\(isAllProfiles ? "all" : (effectiveProfileId ?? ""))-\(store.profiles.count)-\(model.days)-\(store.isInteractive)") {
       guard store.isInteractive else { return }
       while !Task.isCancelled, store.isInteractive {
-        await store.refreshStatistics(days: model.days, profileId: effectiveProfileId)
+        await store.refreshStatistics(days: model.days, profileId: effectiveProfileId, allProfiles: isAllProfiles)
         do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
       }
     }
@@ -87,15 +91,15 @@ struct StatisticsContent: View {
       HStack(spacing: 8) {
         Text("统计订阅").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
         Picker("统计订阅", selection: Binding(
-          get: { effectiveProfileId ?? "" },
+          get: { isAllProfiles ? Self.allProfilesTag : (effectiveProfileId ?? "") },
           set: { model.selectedProfileId = $0 }
         )) {
+          Text("全部订阅").tag(Self.allProfilesTag)
           ForEach(store.profiles) { profile in Text(profile.name).tag(profile.id) }
         }
         .labelsHidden()
         .pickerStyle(.menu)
         .frame(width: 190)
-        .disabled(store.profiles.count <= 1)
       }
       Spacer(minLength: 12)
       HStack(spacing: 8) {
