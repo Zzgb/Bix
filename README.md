@@ -80,8 +80,7 @@ Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基�
 
 工作流：`.github/workflows/build-macos.yml`。
 
-- **手动构建**：Actions →「构建 Bix macOS 客户端（签名）」→ Run workflow → 选择 `arch`（默认 `arm64`，可选 `amd64`）。完成后在该次运行页面下载 `bix-macos-<arch>-signed` artifact（内含 `bix-macos-<arch>.dmg`）。
-- **推送 tag 自动发布**：推送 `v*` tag（例如 `v1.0.0`）时，在同一个工作流中签名构建并自动创建 GitHub Release，上传 `bix-macos-arm64.dmg`。
+- **手动构建**：Actions →「构建 Bix macOS 客户端（签名）」→ Run workflow → 选择 `arch`（默认 `arm64`，可选 `amd64`）。完成后在该次运行页面下载 `bix-macos-<arch>-signed` artifact（内含 `bix-macos-<arch>.dmg`）。自动 tag 发布由 Codemagic 承担，GitHub Actions 仅在需要时手动触发。
 
 云端签名需要在仓库 **Settings → Secrets and variables → Actions** 配置两个 Repository secrets：
 
