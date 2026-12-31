@@ -122,7 +122,7 @@ struct SettingsView: View {
   private var detailSubtitle: String {
     switch model.section {
     case .menuBar: return "菜单栏面板显示内容与快捷入口"
-    case .general: return "内存保护、订阅更新、连接分页、统计保存、数据清理与外观权限"
+    case .general: return "内存保护、订阅更新、连接与数据、外观与窗口、权限"
     case .about: return "版本、内核与当前订阅"
     }
   }
@@ -369,19 +369,23 @@ struct SettingsView: View {
       }
       .nodexCard()
 
-      // 4. 外观模式
-      HStack(alignment: .center, spacing: 14) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("外观模式").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("跟随系统、浅色或深色，立即应用").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+      // 4. 外观与窗口
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .center, spacing: 14) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("外观模式").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Text("跟随系统、浅色或深色，立即应用").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          }
+          Spacer(minLength: 12)
+          Picker("外观模式", selection: $prefs.appearanceMode) {
+            Text("跟随系统").tag("system")
+            Text("浅色").tag("light")
+            Text("深色").tag("dark")
+          }
+          .pickerStyle(.segmented).labelsHidden().frame(width: 230)
         }
-        Spacer(minLength: 12)
-        Picker("外观模式", selection: $prefs.appearanceMode) {
-          Text("跟随系统").tag("system")
-          Text("浅色").tag("light")
-          Text("深色").tag("dark")
-        }
-        .pickerStyle(.segmented).labelsHidden().frame(width: 230)
+        Divider().opacity(0.4)
+        SettingsToggleRow(title: "主窗口隐藏时隐藏 Dock 图标", subtitle: "关闭主窗口或隐藏 Bix 后只保留菜单栏图标；最小化时保留 Dock 图标，重新显示主窗口后自动恢复", isOn: $prefs.hideDockIconWhenWindowHidden)
       }
       .nodexCard()
 

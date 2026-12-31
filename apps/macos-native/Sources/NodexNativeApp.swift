@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -20,6 +21,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var mainWindow: NSWindow?
   private var statusBar: StatusBarController?
   private var foregroundObserver: NSObjectProtocol?
+  private var dockPreferenceObserver: AnyCancellable?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
@@ -29,6 +31,10 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     UpdateChecker.shared.startAutoCheck()
     StatusBarController.shared.install(store: CoreStore.shared, preferences: DisplayPreferences.shared)
     statusBar = StatusBarController.shared
+    dockPreferenceObserver = DisplayPreferences.shared.$hideDockIconWhenWindowHidden
+      .sink { [weak self] _ in
+        Task { @MainActor [weak self] in self?.syncDockVisibility() }
+      }
     showMainWindow()
     Task { @MainActor in await CoreStore.shared.resumeAfterRelaunchIfNeeded() }
     let center = NotificationCenter.default
@@ -49,20 +55,35 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private func syncMainWindowVisibility() {
     guard let window = mainWindow else {
       CoreStore.shared.setMainWindowVisible(false)
+      syncDockVisibility()
       return
     }
     let visible = window.isVisible && !window.isMiniaturized && !NSApp.isHidden && window.occlusionState.contains(.visible)
     CoreStore.shared.setMainWindowVisible(visible)
+    syncDockVisibility()
+  }
+
+  /// 根据设置与实际窗口状态切换激活策略：主窗口关闭或 App 隐藏时仅保留菜单栏图标。
+  private func syncDockVisibility() {
+    let preference = DisplayPreferences.shared.hideDockIconWhenWindowHidden
+    let minimized = mainWindow?.isMiniaturized == true
+    let openAndVisible = mainWindow?.isVisible == true && !minimized && !NSApp.isHidden
+    let shouldShowDock = !preference || openAndVisible || minimized
+    let target: NSApplication.ActivationPolicy = shouldShowDock ? .regular : .accessory
+    guard NSApp.activationPolicy() != target else { return }
+    NSApp.setActivationPolicy(target)
   }
 
   func windowDidChangeOcclusionState(_ notification: Notification) { syncMainWindowVisibility() }
-  func windowDidMiniaturize(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false) }
+  func windowDidMiniaturize(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false); syncDockVisibility() }
   func windowDidDeminiaturize(_ notification: Notification) { syncMainWindowVisibility() }
   func windowDidBecomeKey(_ notification: Notification) { syncMainWindowVisibility() }
-  func windowWillClose(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false) }
+  func windowWillClose(_ notification: Notification) { CoreStore.shared.setMainWindowVisible(false); syncDockVisibility() }
 
   func showMainWindow() {
     if mainWindow == nil { mainWindow = makeMainWindow() }
+    if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    if NSApp.isHidden { NSApp.unhide(nil) }
     NSApp.activate(ignoringOtherApps: true)
     if let window = mainWindow {
       if window.isMiniaturized { window.deminiaturize(nil) }

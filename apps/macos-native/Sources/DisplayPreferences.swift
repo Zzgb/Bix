@@ -15,6 +15,9 @@ final class DisplayPreferences: ObservableObject {
   /// 外观模式：system / light / dark。修改后立即应用到整个原生应用。
   @Published var appearanceMode: String { didSet { save("appearanceMode", appearanceMode); NodexAppearance.apply(appearanceMode) } }
 
+  /// 主窗口关闭或 App 隐藏时隐藏 Dock 图标，只保留菜单栏图标；默认开启。
+  @Published var hideDockIconWhenWindowHidden: Bool { didSet { save("hideDockIconWhenWindowHidden", hideDockIconWhenWindowHidden) } }
+
   /// 上传与下载速率共用一个开关。
   @Published var showRates: Bool { didSet { save("showRates", showRates) } }
   @Published var showTodayTraffic: Bool { didSet { save("showTodayTraffic", showTodayTraffic) } }
@@ -33,6 +36,7 @@ final class DisplayPreferences: ObservableObject {
   private init() {
     let savedAppearance = defaults.string(forKey: Self.prefix + "appearanceMode") ?? "system"
     appearanceMode = ["system", "light", "dark"].contains(savedAppearance) ? savedAppearance : "system"
+    hideDockIconWhenWindowHidden = Self.load(defaults, "hideDockIconWhenWindowHidden")
     showRates = Self.load(defaults, "showRates")
     showTodayTraffic = Self.load(defaults, "showTodayTraffic")
     showSubscriptionUsage = Self.load(defaults, "showSubscriptionUsage")
