@@ -33,6 +33,18 @@ Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基�
 - **设置与快捷键**：`Cmd+,` 打开设置；菜单栏快捷开关区域可独立显示/隐藏系统代理、TUN、自启动；活跃连接每页 5/10，统计保存 7/30/90/180 天，清空日志/统计需确认。
 - **内存保护**：每 30 秒读取主进程 `phys_footprint`（客户端 + 静态链接的 Go 内核）；超过 180MB 清理明细缓存，超过 300MB 自动断开较早的活跃连接（每次最多 8 条）；设置页实时显示并可关闭。
 
+## 界面预览
+
+> 截图来自 Bix v1.0.0 实机运行；订阅名、连接目标域名/IP、订阅用量与到期、来源域名及账号邮箱等均已打码脱敏。
+
+| 首页 | 节点 |
+| --- | --- |
+| ![首页](docs/screenshots/home.png) | ![节点](docs/screenshots/nodes.png) |
+| **订阅管理** | **Flybit 账号登录** |
+| ![订阅管理](docs/screenshots/subscriptions.png) | ![Flybit 账号登录](docs/screenshots/login.png) |
+| **日志与统计** | **设置与自动更新** |
+| ![日志与统计](docs/screenshots/statistics.png) | ![设置与自动更新](docs/screenshots/settings.png) |
+
 ## 隐私与本地加密
 
 订阅、节点、规则等配置不再以明文 JSON 落盘：
