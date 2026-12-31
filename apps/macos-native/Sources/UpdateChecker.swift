@@ -26,7 +26,7 @@ final class UpdateChecker: ObservableObject {
   private static let autoKey = "io.github.zzgb.bix.update.auto-check"
   private static let intervalKey = "io.github.zzgb.bix.update.interval-hours"
   private static let lastCheckKey = "io.github.zzgb.bix.update.last-check"
-  private let repository = "Zzgb/NodeX"
+  private let repository = "Zzgb/Bix"
   private var timer: Timer?
 
   private init() {

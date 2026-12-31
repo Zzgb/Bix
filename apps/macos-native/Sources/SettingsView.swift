@@ -408,7 +408,7 @@ struct SettingsView: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
           Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/NodeX") 的 Release 判断是否有新版本").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/Bix") 的 Release 判断是否有新版本").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
         }
         Spacer(minLength: 12)
         if let url = updateChecker.releaseURL {

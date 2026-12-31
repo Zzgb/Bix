@@ -66,7 +66,17 @@ Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基�
 
 最低系统要求：macOS 14 或更高版本；默认发布为 Apple 芯片（arm64），也可在 Actions 手动选择 `amd64` 交叉构建 Intel 版本。
 
-## GitHub Actions 云端签名与发布
+## 云端签名构建
+
+### Codemagic（推荐）
+
+仓库根目录提供 `codemagic.yaml`，工作流 `bix-macos-signed` 会在 `mac_mini_m2` 上构建并签名 `bix-macos-arm64.dmg`：
+
+1. 在 Codemagic 连接 GitHub 仓库 `Zzgb/Bix`；
+2. 在 Environment variables 中创建环境变量组 **`bix-release`**，添加两个 **Secure** 变量：`MACOS_SIGNING_P12_BASE64`（`~/Library/Application Support/BixSigning/identity.p12` 的 Base64）与 `MACOS_SIGNING_P12_PASSWORD`（`p12pass-file` 内容）；
+3. 启动 `Bix macOS 签名构建` 工作流，或推送 `v*` tag 自动触发；DMG 作为构建产物（Artifacts）输出。
+
+### GitHub Actions（备用）
 
 工作流：`.github/workflows/build-macos.yml`。
 
@@ -84,8 +94,8 @@ Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基�
 
 ```bash
 base64 -i "$HOME/Library/Application Support/BixSigning/identity.p12" \
-  | gh secret set MACOS_SIGNING_P12_BASE64 --repo Zzgb/NodeX
-gh secret set MACOS_SIGNING_P12_PASSWORD --repo Zzgb/NodeX \
+  | gh secret set MACOS_SIGNING_P12_BASE64 --repo Zzgb/Bix
+gh secret set MACOS_SIGNING_P12_PASSWORD --repo Zzgb/Bix \
   < "$HOME/Library/Application Support/BixSigning/p12pass-file"
 ```
 
