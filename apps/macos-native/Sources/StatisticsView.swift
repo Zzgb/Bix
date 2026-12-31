@@ -109,9 +109,9 @@ struct StatisticsContent: View {
             Text(days == 1 ? "今天" : "近 \(days) 天").tag(days)
           }
         }
-        .pickerStyle(.segmented)
+        .pickerStyle(.menu)
         .labelsHidden()
-        .frame(width: 250)
+        .frame(width: 118)
       }
     }
     .nodexCard(padding: 12)

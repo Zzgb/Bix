@@ -83,4 +83,5 @@ enum NativeCustomRuleConfig {
 
 extension Notification.Name {
   static let nodexOpenRules = Notification.Name("nodex.openRules")
+  static let nodexOpenSettings = Notification.Name("nodex.openSettings")
 }

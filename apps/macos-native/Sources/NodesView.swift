@@ -78,10 +78,9 @@ struct NodesView: View {
         Text("当前订阅").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.68))
         Text(store.profiles.isEmpty ? "尚未导入订阅" : store.airportName)
           .font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-        Text("切换订阅请到「订阅」页").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
       }
       Spacer(minLength: 12)
-      Button("链式节点…") { model.showingChains = true }
+      Button("配置链式节点") { model.showingChains = true }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(store.activeProfile == nil)

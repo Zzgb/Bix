@@ -49,15 +49,16 @@ struct ConnectionsSection: View {
   private var metricsRow: some View {
     HStack(alignment: .top, spacing: 10) {
       VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           Text("↑ 上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-          Text(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil))
-            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-          Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
+          Text(store.uploadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+          Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12).padding(.horizontal, 2)
           Text("↓ 下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-          Text(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil))
-            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Text(store.downloadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+          Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
         }
+        .help("上传峰值 \(store.isRunning ? nodexBytes(store.snapshot?.upPeak, suffix: "/s") : "—") · 下载峰值 \(store.isRunning ? nodexBytes(store.snapshot?.downPeak, suffix: "/s") : "—")")
         if store.showsTerminalCommand {
           HStack(spacing: 7) {
             Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)

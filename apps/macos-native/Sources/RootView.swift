@@ -73,6 +73,9 @@ struct RootView: View {
     .onReceive(NotificationCenter.default.publisher(for: .nodexOpenRules)) { _ in
       navigation.page = .rules
     }
+    .onReceive(NotificationCenter.default.publisher(for: .nodexOpenSettings)) { _ in
+      navigation.page = .settings
+    }
   }
 }
 

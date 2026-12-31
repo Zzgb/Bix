@@ -223,20 +223,24 @@ private struct MainMenuContent: View {
         .padding(.horizontal, 4)
         .padding(.bottom, 6)
 
-      if prefs.showQuickSwitches, prefs.showStartupSwitch {
-        HStack(spacing: 10) {
-          Image(systemName: "power").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor).frame(width: 18)
-          Text("自启动").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-          Spacer()
-          Toggle("", isOn: Binding(get: { store.startupEnabled }, set: { store.setStartup($0) }))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .disabled(store.busy)
-            .accessibilityLabel("自启动")
+      if prefs.showQuickSwitches {
+        VStack(spacing: 1) {
+          if prefs.showSystemProxySwitch {
+            MenuSwitchRow(symbol: "network", title: "系统代理",
+              isOn: Binding(get: { store.desktopSystemProxyEnabled }, set: { store.setSystemProxy($0) }),
+              disabled: !store.canToggleDesktopNetwork || store.busy)
+          }
+          if prefs.showTunSwitch {
+            MenuSwitchRow(symbol: "shield.lefthalf.filled", title: "TUN 模式",
+              isOn: Binding(get: { store.desktopTunEnabled }, set: { store.setTun($0) }),
+              disabled: !store.canToggleDesktopNetwork || store.busy)
+          }
+          if prefs.showStartupSwitch {
+            MenuSwitchRow(symbol: "power", title: "自启动",
+              isOn: Binding(get: { store.startupEnabled }, set: { store.setStartup($0) }),
+              disabled: store.busy)
+          }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
         .padding(.bottom, 4)
       }
 
@@ -269,6 +273,26 @@ private struct MainMenuContent: View {
     case "error": return .red
     default: return .secondary
     }
+  }
+}
+
+private struct MenuSwitchRow: View {
+  let symbol: String
+  let title: String
+  @Binding var isOn: Bool
+  var disabled = false
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor).frame(width: 18)
+      Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+      Spacer()
+      Toggle("", isOn: $isOn)
+        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+        .disabled(disabled)
+        .accessibilityLabel(title)
+    }
+    .padding(.horizontal, 8).padding(.vertical, 7)
   }
 }
 
@@ -375,10 +399,7 @@ private struct NodeCascadePanel: View {
         } else {
           VStack(spacing: 4) {
             HStack(spacing: 6) {
-              Button("测速本组") { store.testNodeLatencies(names: group.nodeNames) }
-                .buttonStyle(.bordered).controlSize(.mini)
-                .disabled(!store.isRunning || store.latencyBatchRunning)
-              Button("全部") { store.testAllNodeLatencies() }
+              Button("节点测速（全部）") { store.testAllNodeLatencies() }
                 .buttonStyle(.bordered).controlSize(.mini)
                 .disabled(!store.isRunning || store.latencyBatchRunning)
               Spacer(minLength: 2)
@@ -405,10 +426,6 @@ private struct NodeCascadePanel: View {
                     store.selectOfflineNode(group: group.name, node: name)
                   }
                   // 选择后保持菜单打开，等用户自行关闭；关闭面板时再收起三级侧栏。
-                }
-                .contextMenu {
-                  Button("测速此节点") { store.testNodeLatency(name) }
-                    .disabled(!store.isRunning || store.latencyBatchRunning || !NodeLatencyDefaults.isTestableNode(name))
                 }
               }
             }

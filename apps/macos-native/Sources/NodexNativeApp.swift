@@ -110,6 +110,10 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     let appMenu = NSMenu(title: "Bix")
     appMenu.addItem(withTitle: "关于 Bix", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+    settingsItem.target = self
+    appMenu.addItem(settingsItem)
+    appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "隐藏 Bix", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(withTitle: "退出 Bix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
@@ -135,6 +139,12 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     NSApp.mainMenu = main
     NSApp.windowsMenu = windowMenu
+  }
+
+  /// macOS 标准 Cmd+, 快捷键：打开主窗口并切换到设置页。
+  @objc private func openSettings() {
+    NotificationCenter.default.post(name: .nodexOpenSettings, object: nil)
+    showMainWindow()
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

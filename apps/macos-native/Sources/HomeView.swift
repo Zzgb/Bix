@@ -9,7 +9,6 @@ struct HomeView: View {
     PageScaffold(title: "首页", subtitle: "连接、流量与系统接管") {
       notices
       heroCard
-      trafficRow
       ConnectionsSection()
     }
   }
@@ -68,17 +67,6 @@ struct HomeView: View {
       }
     }
     .nodexCard(padding: 20)
-  }
-
-  private var trafficRow: some View {
-    HStack(spacing: 14) {
-      TrafficTile(title: "上传", symbol: "arrow.up", rate: store.uploadRateText,
-                  total: store.isRunning ? nodexBytes(store.snapshot?.uploadTotal) : "—",
-                  peak: store.isRunning ? nodexBytes(store.snapshot?.upPeak, suffix: "/s") : "—", tint: .blue)
-      TrafficTile(title: "下载", symbol: "arrow.down", rate: store.downloadRateText,
-                  total: store.isRunning ? nodexBytes(store.snapshot?.downloadTotal) : "—",
-                  peak: store.isRunning ? nodexBytes(store.snapshot?.downPeak, suffix: "/s") : "—", tint: .green)
-    }
   }
 
   private var statusColor: Color {
@@ -141,32 +129,5 @@ private struct CompactDesktopSwitch: View {
         .disabled(disabled)
         .accessibilityLabel(title)
     }
-  }
-}
-
-private struct TrafficTile: View {
-  let title: String
-  let symbol: String
-  let rate: String
-  let total: String
-  let peak: String
-  let tint: Color
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 6) {
-        Image(systemName: symbol).font(.system(size: 12, weight: .bold)).foregroundStyle(tint)
-        Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary.opacity(0.76))
-        Spacer()
-        Text("峰值 \(peak)").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
-      }
-      Text(rate)
-        .font(.system(size: 29, weight: .semibold, design: .rounded))
-        .foregroundStyle(.primary)
-        .monospacedDigit()
-        .contentTransition(.numericText())
-      Text("累计 \(total)").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.72)).monospacedDigit()
-    }
-    .nodexCard(padding: 18)
   }
 }

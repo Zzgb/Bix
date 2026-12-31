@@ -24,6 +24,8 @@ final class DisplayPreferences: ObservableObject {
   @Published var showLocalPorts: Bool { didSet { save("showLocalPorts", showLocalPorts) } }
   @Published var showMemoryRuntime: Bool { didSet { save("showMemoryRuntime", showMemoryRuntime) } }
   @Published var showQuickSwitches: Bool { didSet { save("showQuickSwitches", showQuickSwitches) } }
+  @Published var showSystemProxySwitch: Bool { didSet { save("showSystemProxySwitch", showSystemProxySwitch) } }
+  @Published var showTunSwitch: Bool { didSet { save("showTunSwitch", showTunSwitch) } }
   @Published var showStartupSwitch: Bool { didSet { save("showStartupSwitch", showStartupSwitch) } }
   @Published var showTerminalCommand: Bool { didSet { save("showTerminalCommand", showTerminalCommand) } }
   @Published var showQuickAddRule: Bool { didSet { save("showQuickAddRule", showQuickAddRule) } }
@@ -39,6 +41,8 @@ final class DisplayPreferences: ObservableObject {
     showLocalPorts = Self.load(defaults, "showLocalPorts")
     showMemoryRuntime = Self.load(defaults, "showMemoryRuntime")
     showQuickSwitches = Self.load(defaults, "showQuickSwitches")
+    showSystemProxySwitch = Self.load(defaults, "showSystemProxySwitch")
+    showTunSwitch = Self.load(defaults, "showTunSwitch")
     showStartupSwitch = Self.load(defaults, "showStartupSwitch")
     showTerminalCommand = Self.load(defaults, "showTerminalCommand")
     showQuickAddRule = Self.load(defaults, "showQuickAddRule")
