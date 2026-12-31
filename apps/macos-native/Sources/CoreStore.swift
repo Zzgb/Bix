@@ -50,6 +50,8 @@ final class CoreStore: ObservableObject {
   @Published private(set) var customRulesByProfile: [String: [NativeCustomRule]] = [:]
   /// 菜单「添加规则…」带入的上下文；RulesView 消费后打开预填编辑器。
   @Published private(set) var ruleDraftRequest: RuleDraftContext?
+  /// 活跃连接快捷规则的「编辑已有规则」请求：域名已被现有自定义规则覆盖时，直接进编辑而不是新建。
+  @Published private(set) var ruleEditRequest: RuleEditorRequest?
   /// 原生链式节点（按订阅归属）与最近一次配置编译时的不可用原因。
   @Published private(set) var proxyChainsByProfile: [String: [NativeProxyChain]] = [:]
   @Published private(set) var chainCompileIssues: [String: String] = [:]
@@ -1757,18 +1759,44 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  /// 活跃连接行内的快捷添加规则：以该连接的目标域名预填 DOMAIN-SUFFIX 草稿并跳到规则页编辑器；
-  /// 连接没有域名（纯 IP）时回退归属进程规则（PROCESS-NAME）。
+  /// 活跃连接行内的快捷添加规则：目标域名已被现有自定义规则覆盖时直接打开那条规则进入修改；
+  /// 未覆盖时以该域名预填 DOMAIN-SUFFIX 草稿新建；连接没有域名（纯 IP）时回退归属进程规则（PROCESS-NAME）。
   func requestRuleAdd(for connection: NativeConnectionRecord) {
     let host = connection.destinationHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     let looksLikeIP = host.contains(":") || (!host.isEmpty && host.allSatisfy { $0.isNumber || $0 == "." })
-    ruleDraftRequest = RuleDraftContext(
-      id: UUID(),
-      appName: connection.process,
-      appPath: nil,
-      domains: (!host.isEmpty && !looksLikeIP) ? [host] : []
-    )
+    let isDomain = !host.isEmpty && !looksLikeIP
+    let context = RuleDraftContext(id: UUID(), appName: connection.process, appPath: nil, domains: isDomain ? [host] : [])
+    if let covered = isDomain ? customRuleCovering(host: host) : nil {
+      ruleEditRequest = RuleEditorRequest(rule: covered, context: context, isNew: false)
+    } else {
+      ruleDraftRequest = RuleDraftContext(id: UUID(), appName: connection.process, appPath: nil, domains: context.domains)
+    }
     NotificationCenter.default.post(name: .nodexOpenRules, object: nil)
+  }
+
+  /// 按 mihomo 域名类规则语义（存储顺序）查找第一条命中 host 的启用自定义规则。
+  private func customRuleCovering(host: String) -> NativeCustomRule? {
+    guard let profileId = activeProfileId, let rules = customRulesByProfile[profileId] else { return nil }
+    for rule in rules where rule.enabled {
+      let value = rule.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if value.isEmpty { continue }
+      switch rule.type.uppercased() {
+      case "DOMAIN": if host == value { return rule }
+      case "DOMAIN-SUFFIX": if host == value || host.hasSuffix("." + value) { return rule }
+      case "DOMAIN-KEYWORD": if host.contains(value) { return rule }
+      case "DOMAIN-REGEX":
+        if let regex = try? NSRegularExpression(pattern: value, options: [.caseInsensitive]),
+           regex.firstMatch(in: host, range: NSRange(host.startIndex..., in: host)) != nil { return rule }
+      default: break
+      }
+    }
+    return nil
+  }
+
+  func consumeRuleEditRequest() -> RuleEditorRequest? {
+    let request = ruleEditRequest
+    ruleEditRequest = nil
+    return request
   }
 
   func consumeRuleDraftRequest() -> RuleDraftContext? {
