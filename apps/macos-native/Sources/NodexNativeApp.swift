@@ -22,8 +22,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var statusBar: StatusBarController?
   private var foregroundObserver: NSObjectProtocol?
   private var dockPreferenceObserver: AnyCancellable?
-  private var dockTileHidden = false
-  private let transparentDockTileView = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+  private var appliedDockPolicy: NSApplication.ActivationPolicy = .regular
   private let applicationIcon: NSImage? = {
     if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let image = NSImage(contentsOf: url) { return image }
     if let url = Bundle.main.url(forResource: "AppIcon-1024", withExtension: "png"), let image = NSImage(contentsOf: url) { return image }
@@ -33,6 +32,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
     if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
+    refreshLaunchServicesRegistration()
     buildMainMenu()
     NodexAppearance.apply(DisplayPreferences.shared.appearanceMode)
     CoreStore.shared.startPolling()
@@ -71,30 +71,37 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     syncDockVisibility()
   }
 
-  /// 不切换 activation policy（避免 macOS 27 dynamic 提升出现空白磁贴），
-  /// 通过 NSDockTile 自定义透明视图隐藏/恢复整个 Dock tile。
+  /// 主窗口关闭/隐藏时降级 accessory 隐藏 Dock 图标，重新显示时升级 regular。
+  /// 反复替换 bundle 会让 LaunchServices 图标缓存失效（磁贴空白），
+  /// 因此启动时先用 lsregister -f 刷新自身注册，策略切换本身在 macOS 27 上工作正常。
   private func syncDockVisibility() {
     let preference = DisplayPreferences.shared.hideDockIconWhenWindowHidden
     let minimized = mainWindow?.isMiniaturized == true
     let openAndVisible = mainWindow?.isVisible == true && !minimized && !NSApp.isHidden
-    // 首次创建主窗口前保持 Dock 图标可见，避免启动瞬间闪动。
-    let shouldShowDock = !preference || mainWindow == nil || openAndVisible || minimized
-    applyDockTileVisibility(shouldShowDock)
+    let shouldShowDock = !preference || openAndVisible || minimized
+    applyDockVisibility(shouldShowDock)
   }
 
-  private func applyDockTileVisibility(_ visible: Bool) {
-    if visible {
-      if dockTileHidden {
-        NSApp.dockTile.contentView = nil
-        if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
-        NSApp.dockTile.display()
-        dockTileHidden = false
-      }
-    } else if !dockTileHidden {
-      NSApp.dockTile.contentView = transparentDockTileView
-      NSApp.dockTile.display()
-      dockTileHidden = true
-    }
+  private func applyDockVisibility(_ visible: Bool) {
+    let target: NSApplication.ActivationPolicy = visible ? .regular : .accessory
+    if visible, appliedDockPolicy != .regular { NSApp.activate(ignoringOtherApps: true) }
+    guard appliedDockPolicy != target else { return }
+    appliedDockPolicy = target
+    if target == .regular, let applicationIcon { NSApp.applicationIconImage = applicationIcon }
+    _ = NSApp.setActivationPolicy(target)
+  }
+
+  /// 刷新本 bundle 的 LaunchServices 注册，避免重装后 Dock 取到失效图标。
+  private func refreshLaunchServicesRegistration() {
+    let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    let bundlePath = Bundle.main.bundlePath
+    guard FileManager.default.fileExists(atPath: lsregister) else { return }
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: lsregister)
+    task.arguments = ["-f", bundlePath]
+    task.standardOutput = FileHandle.nullDevice
+    task.standardError = FileHandle.nullDevice
+    try? task.run()
   }
 
   func windowDidChangeOcclusionState(_ notification: Notification) { syncMainWindowVisibility() }
@@ -114,7 +121,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       if window.isMiniaturized { window.deminiaturize(nil) }
       window.makeKeyAndOrderFront(nil)
     }
-    applyDockTileVisibility(true)
+    syncDockVisibility()
     NSApp.activate(ignoringOtherApps: true)
     DispatchQueue.main.async { [weak self] in self?.syncMainWindowVisibility() }
   }
