@@ -291,6 +291,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func refreshSnapshot() async {
+    if let footprint = Self.currentPhysFootprint() { nativeFootprintBytes = footprint }
     do {
       let raw = try await vpn.snapshot(["omitConnections": true])
       guard let dictionary = raw as? [String: Any] else { return }
@@ -490,9 +491,16 @@ final class CoreStore: ObservableObject {
     return parts.isEmpty ? "—" : parts.joined(separator: " · ")
   }
 
+  /// 菜单与设置统一使用宿主 phys_footprint（客户端 + 内核合计），避免 RSS 与 phys_footprint 两套口径不一致。
+  var memoryFootprintText: String {
+    if let footprint = nativeFootprintBytes { return nodexBytes(Int64(footprint)) }
+    return "—"
+  }
+
   var memoryRuntimeText: String {
     guard isRunning, let snapshot else { return "—" }
-    return "\(nodexBytes(snapshot.memory)) / \(nodexElapsed(snapshot.startedAt))"
+    let memory = nativeFootprintBytes.map { nodexBytes(Int64($0)) } ?? nodexBytes(snapshot.memory)
+    return "\(memory) / \(nodexElapsed(snapshot.startedAt))"
   }
 
   /// 一键复制的终端代理命令。仅在已连接且未开启 TUN 时可用。
