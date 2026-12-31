@@ -22,6 +22,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   private var statusBar: StatusBarController?
   private var foregroundObserver: NSObjectProtocol?
   private var dockPreferenceObserver: AnyCancellable?
+  private var pendingWindowPresentation = false
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
@@ -85,6 +86,24 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   func showMainWindow() {
+    if NSApp.isHidden { NSApp.unhide(nil) }
+    if NSApp.activationPolicy() != .regular {
+      // macOS 处理 .accessory → .regular 是异步的；立刻 activate/show 时 Dock 图标可能不会回来。
+      // 先切回 regular，留 ~150ms 让 Dock 创建图标，再激活并显示窗口。
+      if !pendingWindowPresentation {
+        pendingWindowPresentation = true
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+          self?.pendingWindowPresentation = false
+          self?.presentMainWindowNow()
+        }
+      }
+      return
+    }
+    presentMainWindowNow()
+  }
+
+  private func presentMainWindowNow() {
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     if NSApp.isHidden { NSApp.unhide(nil) }
     if mainWindow == nil { mainWindow = makeMainWindow() }
