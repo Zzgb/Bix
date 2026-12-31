@@ -1,12 +1,16 @@
 #import <Foundation/Foundation.h>
 #import "NodexGoCore.h"
 
+extern void NodexPersonalSetStorageKey(const char *key);
 extern char *NodexPersonalInit(const char *directory);
 extern char *NodexPersonalInvoke(const char *method, const char *payload);
 extern void NodexPersonalFree(char *value);
 
 @implementation NodexGoCore
 - (BOOL)isAvailable { return YES; }
+- (void)setCoreStorageKey:(NSString *)key {
+  NodexPersonalSetStorageKey(key.UTF8String ?: "");
+}
 
 - (NSString *)initializeDirectory:(NSString *)directory {
   char *reply = NodexPersonalInit(directory.UTF8String ?: "");

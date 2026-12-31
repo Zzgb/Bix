@@ -58,11 +58,10 @@ final class NodexRuntime {
     guard available else { throw NodexNativeError(code: "CORE_NOT_LINKED", message: "此安装包未链接 Mihomo 苹果内核，请先加入 NodexCore.xcframework") }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     #if os(macOS) && (NODEX_STANDALONE_TUN || NODEX_LOCAL_CHECK)
-    // 配置加密密钥只经进程环境传给刚初始化的 Go 内核，随后立即清除；从不落盘。
+    // 配置加密密钥经原生桥接直接传入 Go 内核内存，不经过进程环境或磁盘。
     if let storageKey = try? NodexSecureStore.desktopCoreStorageKeyBase64() {
-      setenv("NODEX_CORE_STORAGE_KEY", storageKey, 1)
+      core.setCoreStorageKey(storageKey)
     }
-    defer { unsetenv("NODEX_CORE_STORAGE_KEY") }
     #endif
     _ = try NodexJSON.unwrap(core.initialize(directory: directory.path))
     timeZoneQueue.sync {

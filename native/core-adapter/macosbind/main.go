@@ -24,6 +24,11 @@ func NodexPersonalInvoke(method, payload *C.char) *C.char {
 	return C.CString(core.Invoke(C.GoString(method), C.GoString(payload)))
 }
 
+//export NodexPersonalSetStorageKey
+func NodexPersonalSetStorageKey(key *C.char) {
+	core.SetCoreStorageKey(C.GoString(key))
+}
+
 //export NodexPersonalFree
 func NodexPersonalFree(value *C.char) {
 	C.free(unsafe.Pointer(value))

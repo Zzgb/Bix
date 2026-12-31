@@ -22,6 +22,9 @@ var (
 
 var coreCipherMagic = []byte{'B', 'X', '1'}
 
+// SetCoreStorageKey 由 c-archive 桥接直接调用；setenv 在 Go 运行时启动后不可靠。
+func SetCoreStorageKey(encoded string) bool { return configureCoreStorageKey(encoded) }
+
 func initializeCoreStorageFromEnvironment() {
 	encoded := os.Getenv("NODEX_CORE_STORAGE_KEY")
 	_ = os.Unsetenv("NODEX_CORE_STORAGE_KEY")
@@ -80,6 +83,16 @@ func decryptCoreState(aead cipher.AEAD, data []byte) ([]byte, error) {
 		return nil, errors.New("本地配置密文完整性校验失败，已保留原文件")
 	}
 	return clear, nil
+}
+
+// migrateLegacyCoreStateFiles 在拥有密钥时把内核三个配置文件统一迁移为密文，即使本次尚未读取某个文件。
+func migrateLegacyCoreStateFiles(dataDir string) {
+	if currentCoreStorageAEAD() == nil {
+		return
+	}
+	for _, name := range []string{"core-settings.json", "route-mode.json", "desktop-network.json"} {
+		_, _ = readCoreState(dataDir, name)
+	}
 }
 
 // readCoreState 优先读取密文 .enc；若只存在旧版明文配置，则读取后在拥有密钥时迁移为密文并删除明文。

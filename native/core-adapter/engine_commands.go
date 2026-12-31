@@ -9,6 +9,7 @@ import (
 // 移动端桥接和桌面宿主共用默认引擎及相同的 JSON 响应格式。
 func Init(dataDir string) string {
 	initializeCoreStorageFromEnvironment()
+	migrateLegacyCoreStateFiles(dataDir)
 	return encodeReply(map[string]bool{"initialized": true}, defaultEngine.Initialize(dataDir))
 }
 
