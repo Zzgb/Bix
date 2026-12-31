@@ -2330,14 +2330,15 @@ final class CoreStore: ObservableObject {
     return keys.contains { text.contains($0) }
   }
 
-  /// 轻量提示：普通成功提示约 5 秒后消失；错误/重要提示常驻，用户点 × 关闭或下一条提示替换。
+  /// 提示统一走独立悬浮提示窗，不再插入页面顶部挤占布局。
   func flash(_ text: String) {
     toastTask?.cancel()
     toast = text
     toastIsSticky = Self.isImportantMessage(text)
-    guard !toastIsSticky else { return }
+    ToastWindowController.shared.show(text, sticky: toastIsSticky)
+    let duration: UInt64 = toastIsSticky ? 6_000_000_000 : 2_600_000_000
     toastTask = Task { [weak self] in
-      do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+      do { try await Task.sleep(nanoseconds: duration) } catch { return }
       guard !Task.isCancelled else { return }
       if self?.toast == text { self?.toast = nil; self?.toastIsSticky = false }
     }

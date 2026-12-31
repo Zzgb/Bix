@@ -60,9 +60,6 @@ struct NodesView: View {
   }
 
   @ViewBuilder private var notices: some View {
-    if let toast = store.toast {
-      NodexNotice(symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", text: toast, tint: store.toastIsSticky ? .orange : .green, onDismiss: { store.dismissToast() })
-    }
     if let problem = store.problem ?? store.observationProblem {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "内核状态不可用：\(problem)", tint: .orange)
     }

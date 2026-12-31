@@ -15,9 +15,6 @@ struct HomeView: View {
   }
 
   @ViewBuilder private var notices: some View {
-    if let toast = store.toast {
-      NodexNotice(symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", text: toast, tint: store.toastIsSticky ? .orange : .green, onDismiss: { store.dismissToast() })
-    }
     if let problem = store.problem ?? store.observationProblem {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "内核状态不可用：\(problem)", tint: .orange)
     }
@@ -67,45 +64,75 @@ struct HomeView: View {
           )
         }
       }
-      if store.showsTerminalCommand {
+      if store.showsTerminalCommand, let terminalCommand = store.terminalCommand {
         Divider().opacity(0.4)
-        HStack(spacing: 8) {
-          Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
-          Text("终端代理命令").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
-          Spacer(minLength: 12)
-          Button(action: { store.copyTerminalCommand() }) {
-            Text("复制命令").font(.system(size: 11.5, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
-              .padding(.horizontal, 10).padding(.vertical, 4)
-              .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-              .contentShape(Capsule())
+        VStack(alignment: .leading, spacing: 7) {
+          HStack(spacing: 8) {
+            Image(systemName: "terminal.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+            Text("终端代理命令").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.86))
+            Spacer(minLength: 12)
+            Button(action: { store.copyTerminalCommand() }) {
+              Text("复制命令").font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("复制终端代理命令")
           }
-          .buttonStyle(.plain)
-          .help(store.terminalCommand ?? "未开启 TUN 模式时终端流量不经过代理，点击复制终端代理命令")
-          .accessibilityLabel("复制终端代理命令")
+          Text("未开启 TUN 模式时，终端流量不会自动经过代理。需要让当前终端窗口走 Bix 时，执行下面这条命令；之后该终端里启动的程序流量才会按规则转发。")
+            .font(.system(size: 11.5, weight: .regular))
+            .foregroundStyle(.primary.opacity(0.72))
+            .fixedSize(horizontal: false, vertical: true)
+          Text(terminalCommand)
+            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(.primary.opacity(0.92))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
         }
       }
     }
     .nodexCard(padding: 20)
   }
 
-  /// 流量：宽度与上方连接胶囊一致的整行细长胶囊，展示上传/下载速率与累计。
+  private var connectionTotalBytes: Int64? {
+    guard store.isRunning, let snapshot = store.snapshot else { return nil }
+    return (snapshot.uploadTotal ?? 0) + (snapshot.downloadTotal ?? 0)
+  }
+
+  /// 流量：与上方连接胶囊等宽的细长胶囊，三组信息均匀铺满整行。
   private var trafficCapsule: some View {
-    HStack(spacing: 9) {
+    HStack(spacing: 12) {
       Text("流量").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.72))
       Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
-      Image(systemName: "arrow.up").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.blue)
-      Text("上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-      Text(store.uploadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-      Text(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil)).font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+      HStack(spacing: 6) {
+        Image(systemName: "arrow.up").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.blue)
+        Text("上传").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+        Text(store.uploadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+        Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.uploadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
       Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
-      Image(systemName: "arrow.down").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.green)
-      Text("下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
-      Text(store.downloadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
-      Text(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil)).font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
-      Spacer(minLength: 0)
+      HStack(spacing: 6) {
+        Image(systemName: "arrow.down").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.green)
+        Text("下载").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+        Text(store.downloadRateText).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+        Text("累计 \(nodexBytes(store.isRunning ? store.snapshot?.downloadTotal : nil))").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      Rectangle().fill(NodexTheme.cardBorder).frame(width: 1, height: 12)
+      HStack(spacing: 7) {
+        Text("本次连接累计流量").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+        Text(nodexBytes(connectionTotalBytes)).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+      }
+      .fixedSize(horizontal: true, vertical: false)
     }
-    .padding(.horizontal, 16).padding(.vertical, 8)
+    .padding(.horizontal, 16).padding(.vertical, 9)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Capsule().fill(NodexTheme.cardBackground))
     .overlay(Capsule().strokeBorder(NodexTheme.cardBorder, lineWidth: 1))

@@ -65,9 +65,6 @@ struct LogsContent: View {
     if let error = store.logsError {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取日志失败：\(error)", tint: .orange)
     }
-    if let toast = store.toast {
-      NodexNotice(symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", text: toast, tint: store.toastIsSticky ? .orange : .green, onDismiss: { store.dismissToast() })
-    }
   }
 
   private var toolbar: some View {

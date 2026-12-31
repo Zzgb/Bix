@@ -151,9 +151,6 @@ private struct MainMenuContent: View {
   }
 
   @ViewBuilder private var notices: some View {
-    if let toast = store.toast {
-      NoticeCapsule(symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", text: toast, tint: store.toastIsSticky ? .orange : .green, onDismiss: { store.dismissToast() })
-    }
     if let problem = store.problem ?? store.observationProblem {
       NoticeCapsule(symbol: "exclamationmark.triangle.fill", text: problem, tint: .orange)
     }

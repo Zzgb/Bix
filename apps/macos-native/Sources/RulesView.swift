@@ -187,9 +187,6 @@ struct RulesView: View {
     if let error = store.rulesError {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取实时命中失败：\(error)", tint: .orange)
     }
-    if let toast = store.toast {
-      NodexNotice(symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", text: toast, tint: store.toastIsSticky ? .orange : .green, onDismiss: { store.dismissToast() })
-    }
   }
 
   private var topBar: some View {
