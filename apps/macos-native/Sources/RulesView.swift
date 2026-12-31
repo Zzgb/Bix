@@ -42,23 +42,39 @@ struct RuleTypeOption: Identifiable {
   let id: String
   let label: String
   let placeholder: String
+  let guide: String
 
   static let all: [RuleTypeOption] = [
-    RuleTypeOption(id: "DOMAIN", label: "域名（完整匹配）", placeholder: "example.com"),
-    RuleTypeOption(id: "DOMAIN-SUFFIX", label: "域名后缀", placeholder: "example.com"),
-    RuleTypeOption(id: "DOMAIN-KEYWORD", label: "域名关键字", placeholder: "example"),
-    RuleTypeOption(id: "IP-CIDR", label: "IPv4 网段（CIDR）", placeholder: "192.168.0.0/16"),
-    RuleTypeOption(id: "IP-CIDR6", label: "IPv6 网段（CIDR）", placeholder: "2001:db8::/32"),
-    RuleTypeOption(id: "GEOIP", label: "GeoIP 国家/地区代码", placeholder: "CN"),
-    RuleTypeOption(id: "GEOSITE", label: "GeoSite 分类", placeholder: "cn"),
-    RuleTypeOption(id: "PROCESS-NAME", label: "进程名称（全名匹配）", placeholder: "Safari"),
-    RuleTypeOption(id: "PROCESS-PATH", label: "进程路径（完整路径匹配）", placeholder: "/Applications/Safari.app/Contents/MacOS/Safari"),
-    RuleTypeOption(id: "DST-PORT", label: "目标端口", placeholder: "443"),
-    RuleTypeOption(id: "NETWORK", label: "传输协议", placeholder: "tcp 或 udp"),
+    RuleTypeOption(id: "DOMAIN", label: "域名（完整匹配）", placeholder: "example.com",
+      guide: "完整匹配：只命中和填写值完全相同的域名，一个字符都不能差。\n例：填 www.google.com 只命中 www.google.com；google.com 和 mail.google.com 都不命中。\n适合：只想精确控制某一个子域。想连子域一起覆盖请用「域名后缀」。"),
+    RuleTypeOption(id: "DOMAIN-SUFFIX", label: "域名后缀（含所有子域，最常用）", placeholder: "example.com",
+      guide: "域名后缀：命中“填写值本身 + 它的所有子域”，是最常用的类型。\n例：填 google.com 会命中 google.com、www.google.com、mail.google.com；但不会命中 notgoogle.com。\n例：填 www.4kvms.net 只命中 www.4kvms.net；想连子域一起覆盖应填 4kvms.net。\n一个站点不管用哪个子域都会被这条规则覆盖，所以快捷添加默认用它。"),
+    RuleTypeOption(id: "DOMAIN-KEYWORD", label: "域名关键字（包含即命中）", placeholder: "example",
+      guide: "关键字匹配：域名里只要“包含”这几个字就命中，范围最宽。\n例：填 google 会命中 google.com、www.googleapis.com、google.cn 等一切含 google 的域名。\n注意：也容易误伤无关网站（例：填 apple 会连 pineapple.org 一起命中），关键字要选得足够独特。"),
+    RuleTypeOption(id: "IP-CIDR", label: "IPv4 网段（CIDR）", placeholder: "192.168.0.0/16",
+      guide: "按目标 IPv4 网段匹配（连接必须有已解析的 IP 才能命中）。\n例：8.8.8.8/32 只命中这一个 IP；10.0.0.0/8 命中 10.x.x.x 全部；0.0.0.0/0 命中所有 IPv4。\n可勾选下方 no-resolve 避免为匹配而触发 DNS 解析。"),
+    RuleTypeOption(id: "IP-CIDR6", label: "IPv6 网段（CIDR）", placeholder: "2001:db8::/32",
+      guide: "按目标 IPv6 网段匹配，写法同 IPv4 的 CIDR。\n例：2001:db8::/32 命中 2001:db8: 开头的全部地址。"),
+    RuleTypeOption(id: "GEOIP", label: "GeoIP 国家/地区代码", placeholder: "CN",
+      guide: "按目标 IP 所在国家/地区匹配，填两位国家代码。\n例：CN 命中所有解析到中国大陆的 IP；US 命中美国的 IP。\n命中前通常需要一次 DNS 解析，可用下方 no-resolve 关闭。"),
+    RuleTypeOption(id: "GEOSITE", label: "GeoSite 站点分类", placeholder: "cn",
+      guide: "按内置「域名分类库」一次匹配整组域名，相当于一大批域名规则的合集。\n例：cn 命中分类库里全部中国大陆网站；apple 命中分类库里 Apple 全部域名。\n支持 no-resolve。"),
+    RuleTypeOption(id: "PROCESS-NAME", label: "进程名称（全名匹配）", placeholder: "Safari",
+      guide: "按发起连接的应用进程名匹配，不分域名：这个程序访问的任何网站都命中。\n例：填 Safari，Safari 打开的全部网站都会走该策略。\n注意：同类应用可能共用进程名（如各 Chromium 内核浏览器都叫各自的二进制名），要精确区分请用「进程路径」。"),
+    RuleTypeOption(id: "PROCESS-PATH", label: "进程路径（完整路径匹配）", placeholder: "/Applications/Safari.app/Contents/MacOS/Safari",
+      guide: "按应用可执行文件的完整路径匹配，比进程名精确，不会误伤同名程序。\n例：/Applications/Google Chrome.app/Contents/MacOS/Google Chrome 只命中这个浏览器的流量。\n快捷添加 App 时默认用它。"),
+    RuleTypeOption(id: "DST-PORT", label: "目标端口", placeholder: "443",
+      guide: "按连接的目标端口匹配。\n例：443 命中所有 HTTPS 流量；填 80 命中所有 HTTP 流量。\n通常配合域名/IP 规则放在后面做兜底。"),
+    RuleTypeOption(id: "NETWORK", label: "传输协议", placeholder: "tcp 或 udp",
+      guide: "按传输层协议匹配，只能填 tcp 或 udp。\n例：udp 命中所有 UDP 流量（常用于拦截 QUIC，配合 REJECT 强制走 TCP）。"),
   ]
 
   static func placeholder(for type: String) -> String {
     all.first { $0.id == type }?.placeholder ?? "匹配内容"
+  }
+
+  static func guide(for type: String) -> String? {
+    all.first { $0.id == type }?.guide
   }
 }
 
@@ -549,6 +565,16 @@ private struct RuleEditorView: View {
             }
           }
           .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if !isBuiltinSet, let guide = RuleTypeOption.guide(for: model.type) {
+          Text(guide)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.primary.opacity(0.8))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(NodexTheme.subtleFill))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
         }
         if isBuiltinSet {
           editorField("内置规则集") {
