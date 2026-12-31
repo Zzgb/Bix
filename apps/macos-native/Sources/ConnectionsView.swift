@@ -83,7 +83,7 @@ struct ConnectionsSection: View {
   private var connectionsContent: some View {
     VStack(spacing: 0) {
       ForEach(Array(store.connections.enumerated()), id: \.element.id) { index, row in
-        ConnectionRow(record: row, busy: store.busy) { store.closeConnection(row.id) }
+        ConnectionRow(record: row, busy: store.busy, ruleAction: { store.requestRuleAdd(for: row) }, closeAction: { store.closeConnection(row.id) })
         if index < store.connections.count - 1 {
           Divider().opacity(0.4).padding(.horizontal, 14)
         }
@@ -115,6 +115,7 @@ private final class ConnectionsViewModel: ObservableObject {
 private struct ConnectionRow: View {
   let record: NativeConnectionRecord
   let busy: Bool
+  let ruleAction: () -> Void
   let closeAction: () -> Void
 
   private var title: String {
@@ -142,6 +143,13 @@ private struct ConnectionRow: View {
         Spacer(minLength: 6)
         Text("↑ \(nodexBytes(record.upload))  ↓ \(nodexBytes(record.download))")
           .font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+        Button { ruleAction() } label: {
+          Label("规则", systemImage: "plus.circle")
+            .font(.system(size: 11.5, weight: .semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help("以该连接的目标域名预填一条规则")
         Button("断开") { closeAction() }
           .buttonStyle(.bordered)
           .controlSize(.small)

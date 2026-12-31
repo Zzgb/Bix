@@ -1757,6 +1757,20 @@ final class CoreStore: ObservableObject {
     }
   }
 
+  /// 活跃连接行内的快捷添加规则：以该连接的目标域名预填 DOMAIN-SUFFIX 草稿并跳到规则页编辑器；
+  /// 连接没有域名（纯 IP）时回退归属进程规则（PROCESS-NAME）。
+  func requestRuleAdd(for connection: NativeConnectionRecord) {
+    let host = connection.destinationHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    let looksLikeIP = host.contains(":") || (!host.isEmpty && host.allSatisfy { $0.isNumber || $0 == "." })
+    ruleDraftRequest = RuleDraftContext(
+      id: UUID(),
+      appName: connection.process,
+      appPath: nil,
+      domains: (!host.isEmpty && !looksLikeIP) ? [host] : []
+    )
+    NotificationCenter.default.post(name: .nodexOpenRules, object: nil)
+  }
+
   func consumeRuleDraftRequest() -> RuleDraftContext? {
     let context = ruleDraftRequest
     ruleDraftRequest = nil
