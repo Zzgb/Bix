@@ -1,4 +1,4 @@
-name: 构建 macOS 原生客户端（签名）
+name: 构建 Bix macOS 客户端（签名）
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: nodex-macos-release-${{ github.ref }}
+  group: bix-macos-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -53,9 +53,9 @@ jobs:
             .cache/mihomo-v1.19.35-nodex.27
             .cache/sing-tun-v0.4.30-nodex.2
             .cache/gvisor-e2cbcd6e7400-nodex.1
-          key: nodex-native-macos-${{ runner.os }}-${{ hashFiles('native/core-adapter/go.sum', 'native/core-adapter/patches/**', 'native/core-adapter/scripts/**') }}
+          key: bix-macos-${{ runner.os }}-${{ hashFiles('native/core-adapter/go.sum', 'native/core-adapter/patches/**', 'native/core-adapter/scripts/**') }}
           restore-keys: |
-            nodex-native-macos-${{ runner.os }}-
+            bix-macos-${{ runner.os }}-
 
       - name: 导入签名证书（GitHub Secrets）
         env:
@@ -95,8 +95,8 @@ jobs:
       - name: 上传签名产物
         uses: actions/upload-artifact@v4
         with:
-          name: nodex-macos-${{ env.ARCH }}-signed
-          path: .cache/macos-packages/nodex-macos-${{ env.ARCH }}.zip
+          name: bix-macos-${{ env.ARCH }}-signed
+          path: .cache/macos-packages/bix-macos-${{ env.ARCH }}.zip
           if-no-files-found: error
 
       - name: 创建 GitHub Release（tag）
@@ -105,8 +105,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" ".cache/macos-packages/nodex-macos-${ARCH}.zip" \
+          gh release create "${GITHUB_REF_NAME}" ".cache/macos-packages/bix-macos-${ARCH}.zip" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "Nodex macOS ${GITHUB_REF_NAME}" \
+            --title "Bix macOS ${GITHUB_REF_NAME}" \
             --generate-notes \
             --verify-tag

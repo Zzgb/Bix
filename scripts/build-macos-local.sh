@@ -2,14 +2,14 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
-env_file="$HOME/Library/Application Support/NodexPersonalSigning/sign-env.sh"
+env_file="$HOME/Library/Application Support/BixSigning/sign-env.sh"
 [[ -f "$env_file" ]] || { echo "请先手动运行一次：bash scripts/setup-macos-local-signing.sh" >&2; exit 1; }
 # shellcheck disable=SC1090
 source "$env_file"
-export NODEX_NATIVE_SIGN_IDENTITY="$NODEX_PERSONAL_SIGN_IDENTITY"
-export NODEX_NATIVE_SIGN_KEYCHAIN="$NODEX_PERSONAL_SIGN_KEYCHAIN"
-export NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE="$NODEX_PERSONAL_SIGN_KEYCHAIN_PASSWORD_FILE"
-export NODEX_NATIVE_BUNDLE_ID="io.github.zzgb.nodex"
+export NODEX_NATIVE_SIGN_IDENTITY="$NODEX_LOCAL_SIGN_IDENTITY"
+export NODEX_NATIVE_SIGN_KEYCHAIN="$NODEX_LOCAL_SIGN_KEYCHAIN"
+export NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE="$NODEX_LOCAL_SIGN_KEYCHAIN_PASSWORD_FILE"
+export NODEX_NATIVE_BUNDLE_ID="io.github.zzgb.bix"
 export PATH="$root/.cache/go-toolchain/bin:$HOME/go-toolchain/bin:$PATH"
 # 自用构建的 Go 缓存全部留在仓库 .cache 中，避免写入 HOME 或改动系统目录。
 export GOPATH="$root/.cache/go"

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -122,7 +121,7 @@ func validateSettings(value CoreSettings) error {
 
 func loadSettings(dataDir string) (CoreSettings, error) {
 	value := defaultSettings()
-	data, err := os.ReadFile(filepath.Join(dataDir, "core-settings.json"))
+	data, err := readCoreState(dataDir, "core-settings.json")
 	if os.IsNotExist(err) {
 		return value, nil
 	}
@@ -372,25 +371,4 @@ func (e *Engine) setSettingsLocked(payload string) (any, error) {
 
 func writeSettings(dataDir string, data []byte) error {
 	return writeCoreState(dataDir, "core-settings.json", "核心设置", data)
-}
-
-func writeCoreState(dataDir, name, label string, data []byte) error {
-	file, err := os.CreateTemp(dataDir, "."+name+"-*")
-	if err != nil {
-		return failure("STORAGE_ERROR", "无法创建"+label+"临时文件："+err.Error(), true)
-	}
-	defer os.Remove(file.Name())
-	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(file.Name(), filepath.Join(dataDir, name))
-	}
-	if err != nil {
-		return failure("STORAGE_ERROR", fmt.Sprintf("保存%s失败：%v", label, err), true)
-	}
-	return nil
 }

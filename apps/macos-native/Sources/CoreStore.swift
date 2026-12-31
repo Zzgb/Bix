@@ -109,6 +109,7 @@ final class CoreStore: ObservableObject {
   private var trafficProfileId: String?
 
   private init() {
+    store.migrateLegacyPlaintextRecords()
     loadProfiles()
     loadOfflineSelections()
     loadDisabledRules()
@@ -125,8 +126,9 @@ final class CoreStore: ObservableObject {
       if let url = saved["url"] as? String, !url.isEmpty { latencyTestURL = url }
       if let timeout = saved["timeoutMs"] as? Int, NodeLatencyDefaults.timeoutRange.contains(timeout) { latencyTestTimeoutMs = timeout }
     }
-    if let data = UserDefaults.standard.data(forKey: nodeLatencyCacheKey),
-       let decoded = try? JSONDecoder().decode([String: [String: NativeNodeLatency]].self, from: data) { nodeLatenciesByProfile = decoded }
+    if let decoded = loadSecureValue([String: [String: NativeNodeLatency]].self, secureKey: "secure." + nodeLatencyCacheKey, legacyDefaultKey: nodeLatencyCacheKey) {
+      nodeLatenciesByProfile = decoded
+    }
     refreshStartup()
   }
 
@@ -1279,11 +1281,36 @@ final class CoreStore: ObservableObject {
     }
   }
 
+  // MARK: - 本地敏感状态加密（AES-256-GCM，经 NodexSecureStore 的钥匙串密钥）
+
+  private func loadSecureValue<T: Codable>(_ type: T.Type, secureKey: String, legacyDefaultKey: String) -> T? {
+    if let stored = try? store.read(secureKey) as? [String: Any],
+       let payload = stored["payload"] as? String, let data = Data(base64Encoded: payload),
+       let decoded = try? JSONDecoder().decode(T.self, from: data) {
+      UserDefaults.standard.removeObject(forKey: legacyDefaultKey)
+      return decoded
+    }
+    guard let legacy = UserDefaults.standard.data(forKey: legacyDefaultKey),
+          let decoded = try? JSONDecoder().decode(T.self, from: legacy) else { return nil }
+    if let data = try? JSONEncoder().encode(decoded) {
+      _ = try? store.write(secureKey, value: ["payload": data.base64EncodedString()])
+      UserDefaults.standard.removeObject(forKey: legacyDefaultKey)
+    }
+    return decoded
+  }
+
+  private func saveSecureValue<T: Encodable>(_ value: T, secureKey: String, legacyDefaultKey: String) {
+    guard let data = try? JSONEncoder().encode(value) else { return }
+    _ = try? store.write(secureKey, value: ["payload": data.base64EncodedString()])
+    if UserDefaults.standard.object(forKey: legacyDefaultKey) != nil {
+      UserDefaults.standard.removeObject(forKey: legacyDefaultKey)
+    }
+  }
+
   // MARK: - 链式节点管理（独立 Swift 编译器见 ProxyChains.swift）
 
   private func loadProxyChains() {
-    if let data = UserDefaults.standard.data(forKey: proxyChainsKey),
-       let decoded = try? JSONDecoder().decode([String: [NativeProxyChain]].self, from: data) {
+    if let decoded = loadSecureValue([String: [NativeProxyChain]].self, secureKey: "secure." + proxyChainsKey, legacyDefaultKey: proxyChainsKey) {
       proxyChainsByProfile = decoded
     }
     var changed = false
@@ -1297,9 +1324,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func persistProxyChains() {
-    if let data = try? JSONEncoder().encode(proxyChainsByProfile) {
-      UserDefaults.standard.set(data, forKey: proxyChainsKey)
-    }
+    saveSecureValue(proxyChainsByProfile, secureKey: "secure." + proxyChainsKey, legacyDefaultKey: proxyChainsKey)
   }
 
   var activeProxyChains: [NativeProxyChain] {
@@ -1377,15 +1402,13 @@ final class CoreStore: ObservableObject {
   }
 
   private func loadDisabledRules() {
-    guard let data = UserDefaults.standard.data(forKey: disabledRulesKey),
-          let decoded = try? JSONDecoder().decode([String: Set<Int>].self, from: data) else { return }
-    disabledRulesByProfile = decoded
+    if let decoded = loadSecureValue([String: Set<Int>].self, secureKey: "secure." + disabledRulesKey, legacyDefaultKey: disabledRulesKey) {
+      disabledRulesByProfile = decoded
+    }
   }
 
   private func persistDisabledRules() {
-    if let data = try? JSONEncoder().encode(disabledRulesByProfile) {
-      UserDefaults.standard.set(data, forKey: disabledRulesKey)
-    }
+    saveSecureValue(disabledRulesByProfile, secureKey: "secure." + disabledRulesKey, legacyDefaultKey: disabledRulesKey)
   }
 
   var savedDisabledRuleIndices: Set<Int> {
@@ -1394,8 +1417,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func loadCustomRules() {
-    if let data = UserDefaults.standard.data(forKey: customRulesKey),
-       let decoded = try? JSONDecoder().decode([String: [NativeCustomRule]].self, from: data) {
+    if let decoded = loadSecureValue([String: [NativeCustomRule]].self, secureKey: "secure." + customRulesKey, legacyDefaultKey: customRulesKey) {
       customRulesByProfile = decoded
     }
     // 只读接管旧客户端保存的自定义规则（原生键中尚无该订阅记录时）。
@@ -1410,9 +1432,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func persistCustomRules() {
-    if let data = try? JSONEncoder().encode(customRulesByProfile) {
-      UserDefaults.standard.set(data, forKey: customRulesKey)
-    }
+    saveSecureValue(customRulesByProfile, secureKey: "secure." + customRulesKey, legacyDefaultKey: customRulesKey)
   }
 
   var activeCustomRules: [NativeCustomRule] {
@@ -1530,7 +1550,7 @@ final class CoreStore: ObservableObject {
       } else if result.denied {
         browserAutomationStates[bundleId] = "denied"
         persistBrowserAutomationStates()
-        browserPermissionNotice = "未获得 \(target.name) 权限。系统不会再次弹窗；请点「打开系统设置」，在 隐私与安全性 → 自动化 中允许 Nodex 控制 \(target.name)。"
+        browserPermissionNotice = "未获得 \(target.name) 权限。系统不会再次弹窗；请点「打开系统设置」，在 隐私与安全性 → 自动化 中允许 Bix 控制 \(target.name)。"
       } else {
         browserPermissionNotice = "未能读取 \(target.name) 当前标签页：请确认浏览器已打开一个窗口后重试。\(result.errorText.map { "（\(String($0.prefix(160)))）" } ?? "")"
       }
@@ -1969,15 +1989,13 @@ final class CoreStore: ObservableObject {
   // MARK: - 离线节点预览与预选
 
   private func loadOfflineSelections() {
-    guard let data = UserDefaults.standard.data(forKey: offlineSelectionsKey),
-          let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) else { return }
-    offlineSelections = decoded
+    if let decoded = loadSecureValue([String: [String: String]].self, secureKey: "secure." + offlineSelectionsKey, legacyDefaultKey: offlineSelectionsKey) {
+      offlineSelections = decoded
+    }
   }
 
   private func persistOfflineSelections() {
-    if let data = try? JSONEncoder().encode(offlineSelections) {
-      UserDefaults.standard.set(data, forKey: offlineSelectionsKey)
-    }
+    saveSecureValue(offlineSelections, secureKey: "secure." + offlineSelectionsKey, legacyDefaultKey: offlineSelectionsKey)
   }
 
   /// 按需解析当前配置的离线拓扑；同一配置版本只解析一次，不常驻原始 YAML。
@@ -2084,9 +2102,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func persistNodeLatencies() {
-    if let data = try? JSONEncoder().encode(nodeLatenciesByProfile) {
-      UserDefaults.standard.set(data, forKey: nodeLatencyCacheKey)
-    }
+    saveSecureValue(nodeLatenciesByProfile, secureKey: "secure." + nodeLatencyCacheKey, legacyDefaultKey: nodeLatencyCacheKey)
   }
 
   /// 当前订阅所有可测速的真实节点名（排除信息伪节点与链式辅助节点）。

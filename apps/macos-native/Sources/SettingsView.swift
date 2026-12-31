@@ -301,7 +301,7 @@ struct SettingsView: View {
 
       // 4. 登录启动
       SettingsToggleRow(
-        title: "登录后自动运行 Nodex",
+        title: "登录后自动运行 Bix",
         subtitle: store.startupRequiresApproval ? "需要在系统设置 → 通用 → 登录项中批准" : "随 macOS 登录自动启动原生客户端",
         isOn: Binding(get: { store.startupEnabled }, set: { store.setStartup($0) }),
         disabled: store.busy
@@ -331,7 +331,7 @@ struct SettingsView: View {
 
   private var aboutSection: some View {
     VStack(alignment: .leading, spacing: 10) {
-      AboutRow(title: "客户端", value: "Nodex 原生 macOS 版")
+      AboutRow(title: "客户端", value: "Bix · 越过边界，隐去来路")
       AboutRow(title: "版本", value: versionText)
       AboutRow(title: "内核", value: store.snapshot?.coreVersion ?? "未获取")
       AboutRow(title: "当前订阅", value: store.airportName)

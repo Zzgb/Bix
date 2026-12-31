@@ -24,7 +24,7 @@ var signer string
 var revision string
 
 const (
-	HostID     = "io.github.zzgb.nodex"
+	HostID     = "io.github.zzgb.bix"
 	ServiceID  = HostID + ".mactun"
 	HelperPath = "/Library/PrivilegedHelperTools/" + ServiceID
 	MaxUpdate  = 16 << 20

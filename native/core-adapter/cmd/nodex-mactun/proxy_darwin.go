@@ -20,7 +20,7 @@ import (
 )
 
 var systemProxy = proxySession{
-	path:   "/var/db/io.github.zzgb.nodex.mactun-proxy.json",
+	path:   "/var/db/io.github.zzgb.bix.mactun-proxy.json",
 	update: updateSystemProxy,
 }
 

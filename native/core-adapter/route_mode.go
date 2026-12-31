@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/tunnel"
@@ -20,7 +19,7 @@ type routeModePreference struct {
 }
 
 func readRouteMode(directory string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(directory, routeModeFile))
+	data, err := readCoreState(directory, routeModeFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

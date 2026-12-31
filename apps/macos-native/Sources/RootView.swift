@@ -111,7 +111,7 @@ private struct SidebarView: View {
           .interpolation(.high)
           .frame(width: 24, height: 24)
           .foregroundStyle(.primary)
-        Text("Nodex")
+        Text("Bix")
           .font(.system(size: 21, weight: .bold, design: .rounded))
           .foregroundStyle(.primary)
         Spacer(minLength: 0)

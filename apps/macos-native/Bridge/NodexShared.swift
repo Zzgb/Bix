@@ -473,7 +473,7 @@ final class NodexSecureStore {
     }
     // 独立版和测试版共用文件式钥匙串。系统默认访问控制仍会验证应用签名，重打包后可能再次要求用户授权。
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "nodex.local-check.encryption.v1", kSecAttrAccount as String: "state-key"]
+      kSecAttrService as String: "io.github.zzgb.bix.encryption.v1", kSecAttrAccount as String: "state-key"]
     var read = query
     read[kSecMatchSearchList as String] = [loginKeychain]
     read[kSecReturnData as String] = true
@@ -516,6 +516,14 @@ final class NodexSecureStore {
     return bytes
   }
 
+  /// 给 Go 内核的配置加密密钥（HKDF 域分离）；只经环境变量传入内存，不写入磁盘。
+  static func desktopCoreStorageKeyBase64() throws -> String {
+    let key = SymmetricKey(data: try localCheckSecret(createIfMissing: true))
+    let derived = HKDF<SHA256>.deriveKey(inputKeyMaterial: key,
+      info: Data("io.github.zzgb.bix.core-storage.v1".utf8), outputByteCount: 32)
+    return derived.withUnsafeBytes { Data($0) }.base64EncodedString()
+  }
+
   private static func hasNoLocalCheckRecords() throws -> Bool {
     for name in ["EncryptedState", "ConfigurationBackups"] {
       let directory = try NodexAppleConfiguration.localCheckDirectory(name, create: false)
@@ -543,9 +551,9 @@ final class NodexSecureStore {
   private func file(_ key: String, createDirectory: Bool = true) throws -> URL {
     let directory = try recordDirectory("EncryptedState", create: createDirectory)
     let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-    let current = directory.appendingPathComponent(digest + ".json")
+    let current = directory.appendingPathComponent(digest + ".bin")
     if createDirectory || FileManager.default.fileExists(atPath: current.path) { return current }
-    return directory.appendingPathComponent(digest + ".bin")
+    return directory.appendingPathComponent(digest + ".json")
   }
 
   /// 读取签名访问组内的密钥，Mac 独立版使用专用登录钥匙串。
@@ -620,7 +628,7 @@ final class NodexSecureStore {
     if let defaults = recoveryDefault as? NSDictionary, let live = value as? NSDictionary,
       Self.recoverableKeys.contains(key), live.isEqual(defaults),
       let restored = try restoreLegacyBackup(key, defaults: defaults, destination: url) { return restored }
-    if url.pathExtension == "bin" { try commit(clear, to: url) }
+    if url.pathExtension != "bin" { try commit(clear, to: url) }
     return value
   }
 
@@ -679,7 +687,7 @@ final class NodexSecureStore {
       guard encrypted.count <= maxBytes + 28 else { throw NodexNativeError(code: "SETTINGS_LEGACY_TOO_LARGE", message: "旧设置记录超过 256 KiB") }
       let clear = url.pathExtension == "bin" ? try openRecord(encrypted) : encrypted
       let object = try NodexSettings.legacyObject(clear, maxBytes: maxBytes)
-      if url.pathExtension == "bin" { try commit(clear, to: url) }
+      if url.pathExtension != "bin" { try commit(clear, to: url) }
       return object
     } catch let error as NodexNativeError { throw error }
     catch { throw NodexNativeError(code: "SETTINGS_LEGACY_READ_FAILED", message: "旧设置安全记录无法读取或已损坏") }
@@ -690,24 +698,46 @@ final class NodexSecureStore {
     try withStateLock { try commit(clear, to: file(key)) }
   }
 
-  // 暂存文件和目标同目录，写后校验再原子替换。迁移出错不会移除原密文。
+  // 所有配置状态都先 AES-256-GCM 加密，再与目标同目录暂存、校验并原子替换为 .bin；旧明文 .json 仅在迁移时读取，写成功即删除。
   private func commit(_ clear: Data, to file: URL) throws {
     guard clear.count <= Self.maxPlainBytes else { throw NodexNativeError(code: "STORAGE_LIMIT", message: "保存内容超过本机存储限制") }
-    let target = file.deletingPathExtension().appendingPathExtension("json")
-    let old = file.deletingPathExtension().appendingPathExtension("bin")
+    let sealed: Data
+    do {
+      let key = try encryptionKey(createIfMissing: true)
+      guard let combined = try AES.GCM.seal(clear, using: key).combined else {
+        throw NodexNativeError(code: "STORAGE_ENCRYPT_FAILED", message: "无法加密本地配置")
+      }
+      sealed = combined
+    } catch let error as NodexNativeError {
+      throw error
+    } catch {
+      throw NodexNativeError(code: "STORAGE_ENCRYPT_FAILED", message: "无法加密本地配置，已保留原文件")
+    }
+    let base = file.deletingPathExtension()
+    let target = base.appendingPathExtension("bin")
+    let legacy = base.appendingPathExtension("json")
     let temp = target.deletingLastPathComponent().appendingPathComponent(".new-" + UUID().uuidString)
     let files = FileManager.default
     defer { try? files.removeItem(at: temp) }
-    #if os(iOS)
-    try clear.write(to: temp, options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])
-    #else
-    try clear.write(to: temp, options: [.withoutOverwriting])
-    #endif
+    try sealed.write(to: temp, options: [.withoutOverwriting])
     try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
-    guard try Data(contentsOf: temp) == clear, rename(temp.path, target.path) == 0 else {
-      throw NodexNativeError(code: "STORAGE_WRITE_FAILED", message: "无法保存本地配置，已保留原文件")
+    guard try Data(contentsOf: temp) == sealed, rename(temp.path, target.path) == 0 else {
+      throw NodexNativeError(code: "STORAGE_WRITE_FAILED", message: "无法保存加密配置，已保留原文件")
     }
-    if files.fileExists(atPath: old.path) { try files.removeItem(at: old) }
+    if files.fileExists(atPath: legacy.path) { try? files.removeItem(at: legacy) }
+  }
+
+  /// 启动时把既有明文状态全部迁移为密文并移除明文文件；损坏的明文文件保持原样，避免误删。
+  func migrateLegacyPlaintextRecords() {
+    try? withStateLock {
+      let directory = try recordDirectory("EncryptedState", create: true)
+      let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+      for url in files where url.pathExtension == "json" {
+        guard let data = try? Data(contentsOf: url), data.count <= Self.maxPlainBytes,
+          (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) != nil else { continue }
+        try? commit(data, to: url)
+      }
+    }
   }
 
   /// 仅恢复明确允许的记录，原始文件按原格式备份。

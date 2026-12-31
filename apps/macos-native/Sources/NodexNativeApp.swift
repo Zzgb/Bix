@@ -80,7 +80,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       backing: .buffered,
       defer: false
     )
-    window.title = "Nodex"
+    window.title = "Bix"
     window.delegate = self
     window.contentViewController = controller
     window.isReleasedWhenClosed = false
@@ -107,11 +107,11 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     let main = NSMenu()
 
     let appItem = NSMenuItem()
-    let appMenu = NSMenu(title: "Nodex")
-    appMenu.addItem(withTitle: "关于 Nodex", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    let appMenu = NSMenu(title: "Bix")
+    appMenu.addItem(withTitle: "关于 Bix", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "隐藏 Nodex", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    appMenu.addItem(withTitle: "退出 Nodex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: "隐藏 Bix", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(withTitle: "退出 Bix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
     main.addItem(appItem)
 
@@ -166,7 +166,7 @@ enum MenuBarIcon {
       named.size = NSSize(width: 18, height: 18)
       return named
     }
-    let fallback = NSImage(systemSymbolName: "network", accessibilityDescription: "Nodex") ?? NSImage(size: NSSize(width: 18, height: 18))
+    let fallback = NSImage(systemSymbolName: "network", accessibilityDescription: "Bix") ?? NSImage(size: NSSize(width: 18, height: 18))
     fallback.isTemplate = true
     return fallback
   }()

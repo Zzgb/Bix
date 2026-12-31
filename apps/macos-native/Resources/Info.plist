@@ -5,19 +5,19 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>Nodex</string>
+	<string>Bix</string>
 	<key>CFBundleExecutable</key>
-	<string>Nodex</string>
+	<string>Bix</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>用于在“添加规则”时读取当前浏览器标签页的域名并预填规则，不会上传或修改浏览记录。</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.zzgb.nodex</string>
+	<string>io.github.zzgb.bix</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Nodex</string>
+	<string>Bix</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

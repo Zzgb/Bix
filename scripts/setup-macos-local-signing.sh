@@ -4,7 +4,7 @@ set -euo pipefail
 # 为本机开发版生成专用代码签名证书与独立钥匙串，并把 helper 信任指纹写入当前分支。
 # 仅用于本地开发构建；不要把生成的私钥、p12、密码文件上传到公开仓库。
 root="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
-dir="$HOME/Library/Application Support/NodexPersonalSigning"
+dir="$HOME/Library/Application Support/BixSigning"
 mkdir -p "$dir"
 chmod 700 "$dir"
 cd "$dir"
@@ -16,8 +16,8 @@ distinguished_name = dn
 x509_extensions = v3_codesign
 prompt = no
 [ dn ]
-CN = Nodex Personal Signing
-O = Zzgb Personal Use
+CN = Bix Personal Signing
+O = Bix
 [ v3_codesign ]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
@@ -37,7 +37,7 @@ p12pass="$(/usr/bin/openssl rand -hex 24)"
 printf '%s' "$p12pass" > p12pass-file
 chmod 600 p12pass-file
 rm -f identity.p12
-/usr/bin/openssl pkcs12 -export -inkey key-file -in cert-file -name "Nodex Personal Signing" \
+/usr/bin/openssl pkcs12 -export -inkey key-file -in cert-file -name "Bix Personal Signing" \
   -out identity.p12 -passout "pass:$p12pass" >/dev/null 2>&1
 chmod 600 identity.p12
 
@@ -52,15 +52,18 @@ security import identity.p12 -k "$dir/signing.keychain-db" -P "$p12pass" -T /usr
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$dir/signing.keychain-db" >/dev/null 2>&1 || true
 
 cat > sign-env.sh <<EOF
-export NODEX_PERSONAL_SIGN_DIR='$dir'
-export NODEX_PERSONAL_SIGN_IDENTITY='$sha1'
-export NODEX_PERSONAL_SIGN_KEYCHAIN='$dir/signing.keychain-db'
-export NODEX_PERSONAL_SIGN_KEYCHAIN_PASSWORD_FILE='$dir/keychainpass-file'
+export NODEX_LOCAL_SIGN_DIR='$dir'
+export NODEX_LOCAL_SIGN_IDENTITY='$sha1'
+export NODEX_LOCAL_SIGN_KEYCHAIN='$dir/signing.keychain-db'
+export NODEX_LOCAL_SIGN_KEYCHAIN_PASSWORD_FILE='$dir/keychainpass-file'
 EOF
 chmod 600 sign-env.sh
 
 printf '%s\n' "$sha1" > "$root/native/core-adapter/internal/mactun/signer.sha1"
-echo "已生成个人签名证书：$sha1"
+# 删除旧的 Nodex 自用证书目录（仅删除旧名称的签名材料，不触碰其他数据）。
+old_dir="$HOME/Library/Application Support/NodexPersonalSigning"
+if [[ -d "$old_dir" && "$old_dir" != "$dir" ]]; then rm -rf -- "$old_dir"; fi
+echo "已生成 Bix 签名证书：$sha1"
 echo "独立钥匙串：$dir/signing.keychain-db"
 echo "已更新个人分支的 helper 信任指纹：$root/native/core-adapter/internal/mactun/signer.sha1"
 echo "下一步：bash scripts/build-macos-local.sh"

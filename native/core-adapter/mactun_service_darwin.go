@@ -37,17 +37,17 @@ const authorizeMacTun = `on run argv
  repeat with i from 2 to 5
   set cmd to cmd & " " & quoted form of (item i of argv)
  end repeat
- do shell script cmd with administrator privileges with prompt "Nodex 需要安装或更新网络助手，用于设置本机系统代理或虚拟网卡。相同发布证书签名的后续版本可复用此次授权。"
+ do shell script cmd with administrator privileges with prompt "Bix 需要安装或更新网络助手，用于设置本机系统代理或虚拟网卡。相同发布证书签名的后续版本可复用此次授权。"
 end run`
 
 func macTunManifest(uid int) ([]byte, error) {
 	if uid <= 0 || !mactun.ValidHash(mactun.Signer()) {
-		return nil, errors.New("无法识别当前用户或 Nodex 签名")
+		return nil, errors.New("无法识别当前用户或 Bix 签名")
 	}
 	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>%s</string>
-<key>AssociatedBundleIdentifiers</key><array><string>io.github.zzgb.nodex</string></array>
+<key>AssociatedBundleIdentifiers</key><array><string>io.github.zzgb.bix</string></array>
 <key>ProgramArguments</key><array><string>%s</string><string>%d</string></array>
 <key>ThrottleInterval</key><integer>1</integer>
 <key>Sockets</key><dict><key>Control</key><dict>
@@ -113,7 +113,7 @@ func ensureMacTunService(executable, helper string) error {
 	// 只有首次安装、从旧版精确哈希授权迁移或修复时才显示系统授权对话框。
 	requirement := mactun.HelperRequirement(mactun.Revision())
 	if !validMacTunCode(executable, mactun.HostRequirement()) || !validMacTunCode(helper, requirement) {
-		return errors.New("Nodex 发布签名校验失败，无法安装 TUN 助手")
+		return errors.New("Bix 发布签名校验失败，无法安装 TUN 助手")
 	}
 	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
 		return errors.New("缺少可执行的 nodex-mactun 助手")

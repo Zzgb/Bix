@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 )
 
 const desktopNetworkFile = "desktop-network.json"
@@ -19,7 +18,7 @@ func (e *Engine) desktopResumeLocked() (desktopNetworkState, error) {
 	if !ownsDesktopTun() {
 		return saved, failure("UNSUPPORTED_CAPABILITY", "当前平台没有独立的桌面网络开关", false)
 	}
-	data, err := os.ReadFile(filepath.Join(e.dataDir, desktopNetworkFile))
+	data, err := readCoreState(e.dataDir, desktopNetworkFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return saved, nil
 	}

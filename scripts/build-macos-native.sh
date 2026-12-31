@@ -10,7 +10,7 @@ usage() {
   NODEX_NATIVE_SIGN_IDENTITY                 代码签名证书 SHA-1 指纹（40 位十六进制）
   NODEX_NATIVE_SIGN_KEYCHAIN                 已导入该证书与私钥的钥匙串路径
   NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE   读取钥匙串密码的文件（仅本机可读）
-输出：.cache/macos-packages/nodex-macos-<arch>.zip
+输出：.cache/macos-packages/bix-macos-<arch>.zip
 EOF
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -34,8 +34,8 @@ sign_pass_file="${NODEX_NATIVE_SIGN_KEYCHAIN_PASSWORD_FILE:-}"
 [[ "$sign_identity" =~ ^[0-9A-Fa-f]{40}$ ]] || fail '缺少签名证书 SHA-1：请本地运行 scripts/build-macos-local.sh，CI 需配置签名 secrets'
 [[ -n "$sign_keychain" && -f "$sign_keychain" ]] || fail "未找到签名钥匙串：$sign_keychain"
 [[ -n "$sign_pass_file" && -f "$sign_pass_file" ]] || fail "未找到钥匙串密码文件：$sign_pass_file"
-bundle_id="${NODEX_NATIVE_BUNDLE_ID:-io.github.zzgb.nodex}"
-[[ "$bundle_id" == "io.github.zzgb.nodex" ]] || fail '此产品的 Bundle ID 固定为 io.github.zzgb.nodex，以匹配 helper 的签名校验'
+bundle_id="${NODEX_NATIVE_BUNDLE_ID:-io.github.zzgb.bix}"
+[[ "$bundle_id" == "io.github.zzgb.bix" ]] || fail '此产品的 Bundle ID 固定为 io.github.zzgb.bix，以匹配 helper 的签名校验'
 
 case "$arch" in
   arm64) swift_target=arm64; goarch=arm64; xcode_arch=arm64 ;;
@@ -43,7 +43,7 @@ case "$arch" in
 esac
 cache="$root/.cache/macos-native/$arch"
 build_dir="$cache/build"
-app_dir="$cache/Nodex.app"
+app_dir="$cache/Bix.app"
 rm -rf -- "$build_dir" "$app_dir"
 mkdir -p "$build_dir" "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources" "$cache/module-cache"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
@@ -93,9 +93,9 @@ swiftc -O -parse-as-library -swift-version 5 \
   -framework Security -framework CryptoKit -framework CFNetwork -framework Network \
   -framework ServiceManagement -framework SystemConfiguration \
   -lresolv "${swift_files[@]}" "$build_dir/NodexGoCore.o" \
-  -o "$app_dir/Contents/MacOS/Nodex"
+  -o "$app_dir/Contents/MacOS/Bix"
 
-echo '==> 组装 Nodex.app'
+echo '==> 组装 Bix.app'
 cp "$root/apps/macos-native/Resources/Info.plist" "$app_dir/Contents/Info.plist"
 marketing_version="$("$NODE_BINARY" -p 'require(process.argv[1]).storeVersion || "0.1.0"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 0.1.0)"
 build_version="$("$NODE_BINARY" -p 'require(process.argv[1]).appleBuild || "1"' "$root/native/core-adapter/release/version.json" 2>/dev/null || echo 1)"
@@ -154,10 +154,10 @@ codesign --verify --strict -R="identifier \"$helper_identifier\" and certificate
 codesign --verify --strict -R="identifier \"${bundle_id}.updater\" and certificate leaf = H\"$sign_identity\"" "$app_dir/Contents/MacOS/nodex-updater"
 echo "签名校验通过：$sign_identity"
 
-echo '==> 打包 Nodex.app'
+echo '==> 打包 Bix.app'
 output_dir="$root/.cache/macos-packages"
 mkdir -p "$output_dir"
-final="$output_dir/nodex-macos-$arch.zip"
+final="$output_dir/bix-macos-$arch.zip"
 rm -f -- "$final"
 ditto -c -k --keepParent "$app_dir" "$final"
 printf '%s\n' "$final"

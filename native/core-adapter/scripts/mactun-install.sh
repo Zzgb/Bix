@@ -2,7 +2,7 @@
 # 脚本嵌入宿主。只向两个固定位置安装，先在仅 root 可写的目录校验副本。
 set -eu
 umask 077
-label=io.github.zzgb.nodex.mactun
+label=io.github.zzgb.bix.mactun
 bin=/Library/PrivilegedHelperTools/$label
 plist=/Library/LaunchDaemons/$label.plist
 for dir in /Library/PrivilegedHelperTools /Library/LaunchDaemons; do

@@ -129,7 +129,7 @@ private struct MainMenuContent: View {
     HStack(spacing: 10) {
       Circle().fill(statusColor).frame(width: 9, height: 9)
       VStack(alignment: .leading, spacing: 1) {
-        Text("Nodex").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+        Text("Bix").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
         Text("\(store.airportName) · \(store.statusText)")
           .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1)
       }
@@ -256,7 +256,7 @@ private struct MainMenuContent: View {
         closePopover()
         NativeAppDelegate.shared?.showMainWindow()
       }
-      PanelActionRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出 Nodex", detail: nil) {
+      PanelActionRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出 Bix", detail: nil) {
         NSApp.terminate(nil)
       }
     }
