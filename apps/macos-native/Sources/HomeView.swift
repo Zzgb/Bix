@@ -30,7 +30,7 @@ struct HomeView: View {
         Circle().fill(statusColor).frame(width: 9, height: 9)
         VStack(alignment: .leading, spacing: 2) {
           Text(store.statusText).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-          Text(store.airportName).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1)
+          Text(store.policyGroupText).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1)
         }
         Spacer(minLength: 12)
         Button(action: { store.togglePower() }) {

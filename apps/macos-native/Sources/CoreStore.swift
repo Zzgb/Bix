@@ -34,6 +34,8 @@ final class CoreStore: ObservableObject {
   var connectionsPageCount: Int { max(1, Int(ceil(Double(connectionsMatchedCount) / Double(max(1, connectionsPageSize))))) }
   @Published private(set) var trafficRetentionDays = 7
   private let connectionPageSizeKey = "nodex.native.connections.page-size"
+  private let resumeOnLaunchKey = "nodex.native.resume-on-launch"
+  private var shouldResumeAfterRelaunch = false
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -117,6 +119,8 @@ final class CoreStore: ObservableObject {
   private var trafficProfileId: String?
 
   private init() {
+    shouldResumeAfterRelaunch = UserDefaults.standard.bool(forKey: resumeOnLaunchKey)
+    UserDefaults.standard.removeObject(forKey: resumeOnLaunchKey)
     store.migrateLegacyPlaintextRecords()
     loadProfiles()
     loadOfflineSelections()
@@ -504,6 +508,19 @@ final class CoreStore: ObservableObject {
   var showsTerminalCommand: Bool { isRunning && snapshot?.tun != true }
 
   // MARK: - 命令
+
+  /// 退出前记录本次会话是否处于连接状态；只有真正退出时调用，普通断开不触发自动恢复。
+  func recordSessionStateForTermination(_ wasRunning: Bool) {
+    UserDefaults.standard.set(wasRunning, forKey: resumeOnLaunchKey)
+  }
+
+  /// 下次启动时若上次是连接状态下退出，则按已保存的系统代理/TUN 偏好自动恢复连接。
+  func resumeAfterRelaunchIfNeeded() async {
+    guard shouldResumeAfterRelaunch else { return }
+    shouldResumeAfterRelaunch = false
+    guard !isRunning, let profile = activeProfile else { return }
+    _ = await startCore(profile: profile, switching: false)
+  }
 
   func togglePower() {
     guard powerEnabled else { return }

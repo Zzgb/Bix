@@ -30,6 +30,7 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     StatusBarController.shared.install(store: CoreStore.shared, preferences: DisplayPreferences.shared)
     statusBar = StatusBarController.shared
     showMainWindow()
+    Task { @MainActor in await CoreStore.shared.resumeAfterRelaunchIfNeeded() }
     let center = NotificationCenter.default
     center.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in self?.syncMainWindowVisibility() }
@@ -157,10 +158,13 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     Task { @MainActor in
+      let wasRunning = CoreStore.shared.isRunning
       do {
         try await NodexVPNController.shared.shutdown()
+        CoreStore.shared.recordSessionStateForTermination(wasRunning)
         sender.reply(toApplicationShouldTerminate: true)
       } catch {
+        CoreStore.shared.recordSessionStateForTermination(false)
         sender.reply(toApplicationShouldTerminate: false)
         NSAlert(error: error).runModal()
       }
