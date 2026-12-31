@@ -1,94 +1,119 @@
-# Nodex
+# Bix - 越过边界，隐去来路。
 
-Nodex 是一款运行在 Windows、macOS、Linux、Android 和 iOS 上的网络代理客户端。你可以导入自己的订阅或本地配置，在规则、全局和直连模式间切换。Nodex 本身不提供代理节点或订阅服务。
+Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基于 NodeX 的原生客户端与 Go 内核适配层继续演进，直接复用 Mihomo，不加载 TypeScript 界面或 WebKit。
 
-Nodex全程使用OpenAI的Codex开发。
+## 为什么单独维护 macOS 分支
 
-Windows、Linux、Android、iOS 以及 macOS 的跨平台版本共用 TypeScript 业务逻辑和 Mihomo 内核；macOS 另提供一套纯 Swift/AppKit 原生客户端（`apps/macos-native`），直接复用 Go 内核适配层，不加载 TypeScript 界面或 WebKit。界面负责配置和展示，连接、DNS 解析、规则匹配和流量转发由本机内核处理。
+维护这个分支主要是为了解决两件事：
 
-## 使用
+1. **性能优化**：用纯 Swift/AppKit 原生界面替代 WebKit/JavaScript 界面层，将 Go 内核静态内嵌，降低常驻内存与空闲 CPU 占用；配置与内核状态使用 AES-256-GCM 加密落盘。
+2. **功能补齐**：补齐更菜单栏面板（流量概览、出站模式、三级订阅→策略组→节点选择、节点测速、系统代理/TUN 模式/自启动快捷开关）、原生订阅与 Flybit 账号、规则管理/测试、链式节点、流量统计与日志、自动更新检测等 macOS 端体验。
 
-1. 在「订阅」中添加订阅链接或导入本地配置，选择要使用的订阅。
-2. 在「节点」中查看延迟、选择节点。可以在「规则」中设置跨订阅通用规则，也可以单独为当前订阅设置优先级更高的规则。
-3. 回到首页选择模式并连接。桌面端可按需选择系统代理或虚拟网卡。手机端首次开启 VPN 需要系统授权。
-4. 通过「连接」「统计」和「日志」查看实际路由、流量和错误信息。
+本分支只维护 macOS 原生端所需代码，不修改其他平台实现。
 
-macOS 原生客户端也沿用本机的订阅与内核配置，提供菜单栏面板（实时速率、出站模式胶囊、三级节点菜单与快捷添加规则）、原生主窗口（首页、节点、订阅、规则、日志与统计、设置）。其中订阅支持链接、Flybit 账号与本地文件，规则支持最终规则合并、测试与导入，节点支持延迟批量测速与链式节点（最大 128 层嵌套）。原生客户端在设置中实时显示本进程（客户端 + 内核）的物理内存占用，并提供可关闭的自动内存保护。
+## 贡献与分支
 
-**隐私提醒**　应用配置以明文 JSON 保存在本机，可能包含订阅链接、节点密码及账户信息。请勿将配置目录、完整日志或未脱敏的截图提交到公开仓库或 Issue。
+- **`dev`**：开发集成分支。**所有 PR 请提交到 `dev`**，由维护者审核后合并；请不要直接向发布分支提交功能改动。
+- **`macos`**：产品发布分支，由维护者将 `dev` 中已验证的改动合并后发布。
+- **`main`**：保留上游/原始主分支内容，不用于 Bix 开发。
+
+## 功能
+
+- **原生主窗口**：毛玻璃侧栏与六个页面——首页、节点、订阅、规则、日志与统计、设置。
+- **首页**：自上而下三个胶囊，子标题分别为「连接」「流量」「活跃连接」。「连接」包含状态、启停、出站模式、系统代理、TUN 模式，状态下方与菜单栏「当前策略」同源；未开启 TUN 模式且已连接时，底部显示终端代理命令的使用说明、完整命令与复制按钮。「流量」为与上方等宽的细长胶囊，三段铺满：上传（速率+累计）、下载（速率+累计）、本次连接累计流量。「活跃连接」默认收起显示连接数，点击展开分页明细（每页 5 或 10 条，设置可改）。
+- **菜单栏面板**：图标常驻；面板内实时速率、今日流量、订阅用量、连接数、本地端口、内存等信息可逐项开关；出站模式胶囊；三级节点三列并排选择与延迟徽标；第三列提供“节点测速（全部）”按钮；选择后不立即关闭，关闭后重置侧栏；快捷添加规则及独立显示开关；快捷开关区域可独立显示系统代理、TUN 模式与自启动开关。
+- **订阅**：支持「订阅链接」「Flybit 账号」「本地文件」三种来源；来源徽标与筛选；同订阅去重与账号优先；链接类可编辑名称和链接（下载成功才原子替换，失败保留旧配置），账号来源只读、仅可复制链接；支持定时更新与自动重连。
+- **Flybit 账号**：原生 URLSession 登录、图形验证码与两步验证、令牌续签；登录成功自动获取并绑定订阅，登出后不复活旧会话。
+- **规则**：配置规则 / 最终规则 / 规则测试；自定义规则增删改、排序、启停；内置规则集批量展开为独立规则；本地文件与远端规则导入；最终规则分页、实时命中与规则测试。
+- **链式节点**：独立管理与配置编译，前置支持真实节点、同订阅策略组、已启用链式节点及手动 HTTP/SOCKS5；出口必须是真实节点或手动 HTTP/SOCKS5；循环/重名/自引用校验，最多嵌套 128 层。
+- **节点测速**：设置中可修改测速网址与超时；节点页可按组或全部测速；菜单第三级节点列表提供“节点测速（全部）”并显示每个节点延迟。节点页只操作当前订阅，切换订阅请前往订阅页。
+- **日志与统计**：统计可按全部订阅或单个订阅查看；保存时长可在设置中选 7/30/90/180 天；运行日志分页展示，支持按级别筛选；设置与日志页清空数据前均需二次确认。
+- **退出与重开**：连接状态下退出 App 会先关闭系统代理、拆除 TUN 并停止内核，代理不会继续监听；状态会被记录，下次打开自动恢复连接并按原偏好重新接管网络。若退出前已手动断开，下次打开保持未连接。
+- **检查更新**：设置 → 关于可手动查询 GitHub Release 最新版本并打开发布页；默认每 24 小时自动检查（可在设置中关闭或选 6/12/24/48 小时间隔），发现新版本会弹窗提示。
+- **设置与快捷键**：`Cmd+,` 打开设置；菜单栏快捷开关区域可独立显示/隐藏系统代理、TUN、自启动；活跃连接每页 5/10，统计保存 7/30/90/180 天，清空日志/统计需确认。
+- **内存保护**：每 30 秒读取主进程 `phys_footprint`（客户端 + 静态链接的 Go 内核）；超过 180MB 清理明细缓存，超过 300MB 自动断开较早的活跃连接（每次最多 8 条）；设置页实时显示并可关闭。
+
+## 隐私与本地加密
+
+订阅、节点、规则等配置不再以明文 JSON 落盘：
+
+- **客户端状态**（订阅配置、设置镜像、账号会话等）使用 **AES-256-GCM** 加密为 `.bin` 密文；256 位随机密钥保存在 `~/Library/Application Support/Bix Local State/state-key`（目录 0700、文件 0600）。旧版本在登录钥匙串里的密钥首次成功读取后会自动迁移为该密钥文件，此后启动不再访问钥匙串、不再重复弹授权。
+- **内核配置**（`core-settings.json`、`route-mode.json`、`desktop-network.json`）使用由本机状态密钥经 HKDF 域分离派生的独立密钥加密为 `.enc` 密文；派生密钥仅经原生桥接传入内核内存，不落盘。
+- **敏感原生状态**（自定义规则、链式节点含手动代理凭据、离线选点、测速结果缓存）迁移至加密存储，不再保存在明文 UserDefaults 中。
+- 旧版本留下的明文 `.json` 在首次读取/启动时自动迁移为密文，校验成功后删除旧明文文件；配置目录权限 0700，密文文件权限 0600。
+- 未加密范围：流量历史 SQLite 数据库、规则/GeoIP/GeoSite 等资源缓存、诊断与运行日志（这些不是订阅/凭据配置）。请勿把日志或配置目录随意发给他人。
+
+## 安装与使用
+
+1. 从本仓库的 **Releases** 下载最新的 `bix-macos-arm64.dmg`（或从 GitHub Actions 的 `bix-macos-arm64-signed` artifact 下载）。
+2. 打开 DMG，将 `Bix.app` 拖入「应用程序」。首次打开若被 Gatekeeper 拦截，请在 Finder 中右键 →「打开」，或到「系统设置 → 隐私与安全性」允许打开。
+3. 首次开启**系统代理**或 **TUN 模式**时，macOS 会弹出管理员授权，用于安装/更新特权助手 `io.github.zzgb.bix.mactun`。该助手只接受与宿主相同代码签名证书签发的程序。
+4. 在「订阅」中添加自己的订阅或导入本地配置，回到「首页」启动连接并选择出站模式。
+
+> **签名说明**：发布包使用项目自签代码签名证书，**不是 Apple Developer ID，也没有经过 Apple 公证**。首次从网络下载可能需要手动允许打开；系统代理/TUN 助手校验的是项目证书指纹（见 `native/core-adapter/internal/mactun/signer.sha1`），不需要用户持有私钥。
+
+最低系统要求：macOS 14 或更高版本；默认发布为 Apple 芯片（arm64），也可在 Actions 手动选择 `amd64` 交叉构建 Intel 版本。
+
+## GitHub Actions 云端签名与发布
+
+工作流：`.github/workflows/build-macos.yml`。
+
+- **手动构建**：Actions →「构建 Bix macOS 客户端（签名）」→ Run workflow → 选择 `arch`（默认 `arm64`，可选 `amd64`）。完成后在该次运行页面下载 `bix-macos-<arch>-signed` artifact（内含 `bix-macos-<arch>.dmg`）。
+- **推送 tag 自动发布**：推送 `v*` tag（例如 `v1.0.0`）时，在同一个工作流中签名构建并自动创建 GitHub Release，上传 `bix-macos-arm64.dmg`。
+
+云端签名需要在仓库 **Settings → Secrets and variables → Actions** 配置两个 Repository secrets：
+
+| Secret | 内容 |
+| --- | --- |
+| `MACOS_SIGNING_P12_BASE64` | PKCS#12 文件（含代码签名证书和私钥）的 Base64 |
+| `MACOS_SIGNING_P12_PASSWORD` | 该 PKCS#12 的导出密码 |
+
+仅维护者应配置这些 secrets。证书叶子证书的 SHA-1 必须与 `native/core-adapter/internal/mactun/signer.sha1` 完全一致，否则工作流会直接拒绝构建。可从已生成签名材料的机器上用 GitHub CLI 设置（命令在维护者本地执行，不要把私钥粘贴进仓库或聊天）：
+
+```bash
+base64 -i "$HOME/Library/Application Support/BixSigning/identity.p12" \
+  | gh secret set MACOS_SIGNING_P12_BASE64 --repo Zzgb/NodeX
+gh secret set MACOS_SIGNING_P12_PASSWORD --repo Zzgb/NodeX \
+  < "$HOME/Library/Application Support/BixSigning/p12pass-file"
+```
+
+> `signer.sha1` 与私钥都属于发布凭证管理范围：私钥、.p12、密码文件永远不要提交到仓库；证书轮换后需同步更新 `signer.sha1` 并重新分发签名包。
+
+## 本地开发构建
+
+适用于需要自行修改代码的开发者。构建全部在本机完成，不需要完整 Xcode 或 CocoaPods，只需要：
+
+- macOS 14+ 与 Xcode Command Line Tools（`swiftc`、`clang`、`codesign` 等）；
+- Node.js 22+；
+- Go 1.27（放在 `PATH`，或项目 `.cache/go-toolchain/bin/go` / `~/go-toolchain/bin/go`）。
+
+首次生成本机开发签名材料（自签证书 `Bix Personal Signing` + 独立钥匙串，放在 `~/Library/Application Support/BixSigning`；同时会把本机证书指纹写入工作区 `native/core-adapter/internal/mactun/signer.sha1`）：
+
+```bash
+bash scripts/setup-macos-local-signing.sh
+```
+
+然后构建并签名：
+
+```bash
+bash scripts/build-macos-local.sh --arch arm64
+```
+
+产物为 `.cache/macos-packages/bix-macos-arm64.dmg`。其他开发者生成的本地证书与正式发布证书指纹不同：本地包的 helper 只信任本机证书，需要各自的管理员授权安装；提交改动时请勿把本机生成的 `signer.sha1` 变动一并提交，除非是在轮换正式证书。
 
 ## 源码结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `apps/` | 各平台原生工程、桌面宿主、移动端扩展、共享资源和平台测试 |
-| `apps/macos-native/` | 纯 Swift/AppKit 原生 macOS 客户端：主窗口与菜单栏面板、订阅与账号、规则、链式节点、节点测速、原生构建资源 |
-| `packages/contracts/` | 界面、业务层和原生桥之间的类型约定 |
-| `packages/client/` | 订阅、规则、连接控制、测速历史和更新流程 |
-| `packages/ui/` | 桌面和移动端界面、主题与本地化 |
-| [`native/core-adapter/config/`](native/core-adapter/config/) | [跨端共享配置](native/core-adapter/config/shared.json)与[字段说明](native/core-adapter/config/shared.schema.json)、[客户端默认值](native/core-adapter/config/defaults.ts)、[参数范围与定时周期](native/core-adapter/config/parameters.ts) |
-| `native/core-adapter/` | [Go 内核适配层](native/core-adapter/README.md)、Mihomo 补丁、平台桥接和测试 |
-| `native/subscription-editor/`、`native/typography/`、`native/android-brand/` | 订阅编辑器、字体及 Android 资源 |
-| `patches/` | pnpm 安装依赖时应用的补丁 |
-| `scripts/` | 构建、测试、签名、更新清单和发布工具的源码 |
-| `THIRD_PARTY_LICENSES/` | GPLv3 全文、第三方许可及必要声明 |
-
-## 本地开发
-
-使用 Node.js 22.13 或更高版本，pnpm 版本见 [package.json](package.json)，Go 版本见 [go.mod](native/core-adapter/go.mod)。请从仓库根目录执行以下命令。
-
-```sh
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
-```
-
-共享层测试可独立运行。首次构建 Go 内核时需要联网下载固定版本的上游依赖。[准备脚本](native/core-adapter/scripts/prepare-mihomo.mjs) 会检查上游源码并应用项目补丁。单独运行内核测试时可执行以下命令。
-
-```sh
-cd native/core-adapter
-node scripts/prepare-mihomo.mjs
-go test -count=1 -tags with_gvisor ./...
-```
-
-### 各平台构建入口
-
-下表中的路径和命令均相对于仓库根目录。运行 TUN、系统代理或 VPN 集成测试前，请使用允许改变网络设置的测试环境。
-
-| 平台 | 构建与运行 |
-| --- | --- |
-| Windows | 安装 Visual Studio C++、Windows SDK 和 Windows App SDK。在 PowerShell 中执行 `./scripts/build-windows.ps1 -RuntimeOnly` 构建运行目录，使用 `./scripts/test-windows-native.ps1` 运行原生测试。 |
-| Android | 配置 JDK 17、Android SDK 和 NDK 后运行 `./scripts/build-android.ps1`。本地安装需要自己的签名。[Android 构建与测试](apps/mobile/android/README.md) |
-| Linux | 在支持 Electron 的图形会话中运行 `pnpm linux`。[Linux 运行和打包](apps/linux/README.md) |
-| macOS | 在 Mac 上安装 Xcode 和 CocoaPods。独立版使用 utun 和本机助手。[macOS 构建与授权](apps/macos/README.md) |
-| macOS 原生客户端 | 推荐使用云 CI：优先使用 Codemagic（从触发到打包五分钟结束）运行根目录 `codemagic.yaml` 中的 `macos-native-unsigned` 工作流并下载 DMG artifact；也可以使用 GitHub Actions（可选，排队半小时、打包一小时），手动运行「构建 macOS 原生客户端」工作流并选择 `arch`（默认 `arm64`，可选 `amd64`）后下载 `nodex-native-macos-<arch>-unsigned` artifact，或推送 `native-*` tag 自动构建 arm64。 |
-| iOS / iPadOS | 在 Mac 上构建宿主和 Packet Tunnel 扩展。真机安装需要匹配的签名和描述文件。[iOS 构建与签名](apps/mobile/ios/README.md) |
-
-Windows 用户中心的 Vue 集成测试另需 FBoard 前端构建产物，可以用 `NODEX_FBOARD_DIST` 指向对应目录。日常开发和共享层测试无需把 FBoard 源码放入本仓库。
-
-#### macOS 原生客户端
-
-原生客户端使用 `apps/macos-native` 的 Swift/AppKit 源码与独立构建脚本，不经过 CocoaPods，也不修改现有 macOS 工程的 Xcode 项目。推荐通过云 CI 构建，不需要在本地准备完整 Go/Swift 工具链：
-
-- **Codemagic（推荐，从触发到打包五分钟结束）**：将仓库接入 Codemagic 后使用根目录 [codemagic.yaml](codemagic.yaml) 的 `macos-native-unsigned` 工作流，构建完成后在产物中下载 DMG。
-- **GitHub Actions（可选，排队时间长、编译时间也长：约排队半小时、打包一小时）**：在 Actions 中手动运行「构建 macOS 原生客户端」工作流，选择 `arch`（默认 `arm64`，可选 `amd64`）；完成后在该次运行页面下载 `nodex-native-macos-<arch>-unsigned` artifact（内含 `nodex-native-macos-<arch>-unsigned.dmg`）。推送 `native-*` tag 会自动构建 arm64。工作流定义在 [构建 macOS 原生客户端](.github/workflows/build-macos-native.yml)。
-
-云 CI 会在 macOS runner 上缓存 Go/Mihomo 内核产物，执行 `scripts/build-macos-native.sh --arch <arch> --unsigned` 生成 `.app` 与 DMG；脚本会先构建并与 `NodexCore.xcframework` 链接。上述流水线产出的是 ad-hoc 签名的测试包，系统代理与 TUN 依赖签名助手，在未签名测试包中不可用；需要系统级接管时请使用正式签名并授权的构建。
-
-如需本地排查构建问题，可在 macOS 14 或更高版本安装 Xcode 命令行工具、Node.js 与 Go（版本见 `native/core-adapter/go.mod`），执行 `bash scripts/build-macos-native.sh --arch arm64 --unsigned`，产物位于 `.cache/macos-packages/nodex-native-macos-arm64-unsigned.dmg`；`--skip-core-build` 可复用已有内核框架产物，`--arch amd64` 可构建 Intel 版本。
-
-原生客户端仍由本机 Go 内核执行转发与规则匹配；应用内展示的内存是主进程 footprint（包含静态链接的内核），不包含将来独立运行的签名助手进程。
-
-## 签名打包与 R2 发布
-
-[更新配置示例](scripts/update-config.example.json) 仅展示公开配置的结构。自建更新渠道时，请替换更新地址和公钥，私钥及 R2 凭据只交给授权的构建环境。签名不是运行共享层测试的前置条件。
-
-多平台联发时只运行一次 `node scripts/prepare-version.mjs` 生成版本。Windows 和 Android 使用 `-ReleaseVersion`，Linux、macOS 和 iOS 使用 `--reuse` 复用该版本。签名脚本入口为 [with-release-signing.ps1](scripts/with-release-signing.ps1)，Apple 端的环境要求见上方平台指南。
-
-Windows、Android、Linux 和 macOS 的正式安装文件位于 `dist/releases/`，对应签名清单位于 `dist/stable/`。发布前先运行 `./dist/nodex-r2-publish.exe --dry-run` 做本地核对。实际发布时先上传安装文件，再更新清单。iOS 通过 Apple 的分发流程更新。
+| `apps/macos-native/Sources/` | SwiftUI/AppKit 界面、状态层与功能实现 |
+| `apps/macos-native/Bridge/` | 原生客户端使用的既有 Swift/ObjC 内核桥接与网络助手会话层 |
+| `apps/macos-native/Resources/` | Info.plist、1024 AppIcon 主图、菜单栏模板图标 |
+| `native/core-adapter/` | Go 内核适配层：Mihomo 配置/运行、加密配置存储、诊断、统计、规则追踪、`nodex-mactun` 助手与 `macosbind` 桌面绑定 |
+| `scripts/` | 本机签名设置、Bix 原生构建脚本、签名校验与打包 |
+| `.github/workflows/build-macos.yml` | GitHub Actions 云端签名构建（DMG）与 tag 发布 |
 
 ## 授权与来源
 
-- 可独立使用的 Nodex 原创代码、工具和文档采用 [MITNC-1.0（No Claude）](LICENSE)，包括原创文档和独立的 [R2 发布工具](scripts/r2publish/)。该许可对 Anthropic 及其关联方等设有限制，允许其他用户按条款商用。适用该限制的部分属于源码可用许可，不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。
-- 包含 Mihomo 等 GPL 组件的完整客户端按 [GPL-3.0-only](THIRD_PARTY_LICENSES/GPL-3.0-only.txt) 分发。构成该客户端及其对应源码的自有部分也可独立选择 GPLv3 授权。走 GPL 授权时，不附加 No Claude 限制。分发二进制时请按 GPLv3 提供对应版本的完整源码、修改和必要构建脚本。
-- 第三方代码、规则目录、字体和图标各自保留原许可。详见 [第三方声明](THIRD_PARTY_NOTICES.md) 和 [内核来源说明](native/core-adapter/SOURCES.md)。
+Bix 基于 NodeX 的上游代码与设计继续演进，并保留了上游授权与第三方声明。原创部分与包含的 GPL 组件（Mihomo、sing-tun、gVisor 等）的许可及来源说明详见 [LICENSE](LICENSE)、[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [内核来源说明](native/core-adapter/SOURCES.md)。对外分发安装包时请同时遵守相应 GPL 源码提供义务。
+
+![powered by dsh](https://img.shields.io/badge/powered%20by-dsh-555)
