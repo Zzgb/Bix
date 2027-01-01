@@ -1370,9 +1370,12 @@ final class CoreStore: ObservableObject {
   }
 
   /// 本地运行日志文件：Core-tunnel/logs/core.log（跨启动追加，轮转保留 core.log.1）。
+  /// 本地运行日志文件：Core-tunnel/logs/core.log（跨启动追加，轮转保留 core.log.1）。
+  /// Core-tunnel 由内核初始化创建（0755），不能用校验 0700 的 localCheckDirectory 取。
   var coreLogFileURL: URL? {
     #if os(macOS)
-    return try? NodexAppleConfiguration.localCheckDirectory("Core-tunnel/logs/core.log", create: false)
+    guard let tunnel = try? NodexAppleConfiguration.container().appendingPathComponent("Core-tunnel", isDirectory: true) else { return nil }
+    return tunnel.appendingPathComponent("logs", isDirectory: true).appendingPathComponent("core.log")
     #else
     return nil
     #endif
