@@ -128,8 +128,8 @@ private struct MainMenuContent: View {
   @ObservedObject var layout: MenuPanelLayout
   let closePopover: () -> Void
 
-  /// 统一间距：顶部块、胶囊与动作行之间一律 12pt（与顶部两个胶囊之间的间距一致），不再各用一套。
-  private static let blockSpacing: CGFloat = 12
+  /// 统一间距：顶部块、胶囊与动作行之间一律 8pt（即出站模式胶囊与速率胶囊之间的间距），不再各用一套。
+  private static let blockSpacing: CGFloat = 8
 
   var body: some View {
     VStack(spacing: 0) {
