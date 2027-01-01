@@ -140,7 +140,8 @@ struct StatisticsContent: View {
       if periodRows.isEmpty {
         Text("所选区间内暂无流量记录。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
       } else {
-        trendReadout
+        trendControls
+        trendReadoutLine
         trendHeatmap
         Divider().opacity(0.4)
         dailyRows
@@ -149,7 +150,7 @@ struct StatisticsContent: View {
     .nodexCard()
   }
 
-  private var trendReadout: some View {
+  private var trendControls: some View {
     HStack(spacing: 10) {
       Picker("显示", selection: $model.seriesFilter) {
         Text("两者").tag("both")
@@ -158,16 +159,38 @@ struct StatisticsContent: View {
       }
       .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 172)
       heatLegend
-      Spacer(minLength: 8)
+      Spacer(minLength: 0)
+    }
+  }
+
+  /// 悬停读数独占一行、固定高度，不挤压上方控件，也不因文字长短产生跳动。
+  private var trendReadoutLine: some View {
+    HStack(spacing: 8) {
       if let key = model.hoveredDateKey, let day = trendDays.first(where: { $0.key == key }) {
-        Text("\(shortDate(day.key))  ↑ \(nodexBytes(day.upload))  ↓ \(nodexBytes(day.download))  合计 \(nodexBytes(day.upload + day.download))")
+        Text(shortDate(day.key))
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(.primary)
+          .monospacedDigit()
+        Text("↑ \(nodexBytes(day.upload))")
           .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(Color.blue)
+          .monospacedDigit()
+        Text("↓ \(nodexBytes(day.download))")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(Color.green)
+          .monospacedDigit()
+        Text("合计 \(nodexBytes(day.upload + day.download))")
+          .font(.system(size: 11.5))
           .foregroundStyle(.primary.opacity(0.82))
           .monospacedDigit()
       } else {
-        Text("悬停查看每日明细").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
+        Text("悬停方格查看当日明细")
+          .font(.system(size: 11.5))
+          .foregroundStyle(.primary.opacity(0.58))
       }
+      Spacer(minLength: 0)
     }
+    .frame(height: 16, alignment: .leading)
   }
 
   private var heatLegend: some View {
@@ -256,12 +279,15 @@ struct StatisticsContent: View {
     return weeks
   }
 
-  private var heatCellSize: CGFloat {
-    switch trendDays.count {
-    case ..<15: return 22
-    case ..<32: return 18
-    default: return 14
-    }
+  /// GitHub 贡献热力图原版尺寸：11pt 方格、3pt 间距。列数放不下时先缩到 8pt，仍放不下才横向滚动。
+  private func heatMetrics(availableWidth: CGFloat, columns: Int) -> (cell: CGFloat, scrolls: Bool) {
+    let labelWidth: CGFloat = 20
+    let gap: CGFloat = 3
+    let usable = max(0, availableWidth - labelWidth - gap - CGFloat(max(0, columns - 1)) * gap)
+    let fitted = columns > 0 ? floor(usable / CGFloat(columns)) : 11
+    if fitted >= 11 { return (11, false) }
+    if fitted >= 8 { return (fitted, false) }
+    return (8, true)
   }
 
   /// 分位数阈值：按当前区间的数据自适应，异常大值不会把其余天数压成同一档。
@@ -301,16 +327,28 @@ struct StatisticsContent: View {
     let days = trendDays
     let uploadThresholds = quartileThresholds(days.map(\.upload))
     let downloadThresholds = quartileThresholds(days.map(\.download))
-    let size = heatCellSize
     let weeks = trendWeeks
-    return VStack(alignment: .leading, spacing: 5) {
+    return GeometryReader { proxy in
+      let metrics = heatMetrics(availableWidth: proxy.size.width, columns: weeks.count)
+      let grid = heatGrid(size: metrics.cell, weeks: weeks, uploadThresholds: uploadThresholds, downloadThresholds: downloadThresholds)
+      if metrics.scrolls {
+        ScrollView(.horizontal, showsIndicators: false) { grid }
+      } else {
+        grid
+      }
+    }
+    .frame(height: 112, alignment: .top)
+  }
+
+  private func heatGrid(size: CGFloat, weeks: [[TrendDay?]], uploadThresholds: [Int64], downloadThresholds: [Int64]) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 3) {
         Color.clear.frame(width: 20, height: 1)
         ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
           Text(monthLabel(for: week))
             .font(.system(size: 9.5))
             .foregroundStyle(.primary.opacity(0.55))
-            .frame(width: size, alignment: .leading)
+            .frame(minWidth: size, alignment: .leading)
         }
       }
       HStack(alignment: .top, spacing: 3) {
@@ -353,9 +391,9 @@ struct StatisticsContent: View {
       }
     }
     .frame(width: size, height: size)
-    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
     .overlay(
-      RoundedRectangle(cornerRadius: 3, style: .continuous)
+      RoundedRectangle(cornerRadius: 2, style: .continuous)
         .stroke(model.hoveredDateKey == day.key ? Color.primary.opacity(0.6) : Color.clear, lineWidth: 1)
     )
     .onHover { inside in

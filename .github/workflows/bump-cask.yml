@@ -12,6 +12,17 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     steps:
+      - name: 校验令牌写权限
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          push=$(gh api repos/Zzgb/Bix --jq '.permissions.push')
+          echo "GITHUB_TOKEN push=$push"
+          if [ "$push" != "true" ]; then
+            echo "当前令牌无写权限：请到 Settings → Actions → General → Workflow permissions 改为 Read and write" >&2
+            exit 1
+          fi
+
       - name: 读取最新 Release
         id: release
         env:
