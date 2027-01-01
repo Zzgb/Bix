@@ -140,8 +140,6 @@ final class CoreStore: ObservableObject {
   private var pollTask: Task<Void, Never>?
   private var autoUpdateTask: Task<Void, Never>?
   private var flybitKeepAliveTask: Task<Void, Never>?
-  /// 后台保活用的账号模型实例（只读写加密存储里的会话，不参与界面）。
-  private let flybitKeepAlive = FlybitAccountModel()
   private var toastTask: Task<Void, Never>?
   private let autoUpdateEnabledKey = "nodex.native.auto-update.enabled"
   private let autoUpdateIntervalKey = "nodex.native.auto-update.intervalHours"
@@ -215,7 +213,9 @@ final class CoreStore: ObservableObject {
         while !Task.isCancelled {
           try? await Task.sleep(nanoseconds: 1_800_000_000_000)
           guard !Task.isCancelled else { break }
-          await self?.flybitKeepAlive.keepAliveIfNeeded()
+          // 账号模型必须在这里临时创建：它的 init 会读 CoreStore.shared，
+          // 若作为 CoreStore 的存储属性会在初始化时递归访问 shared 导致启动崩溃。
+          await FlybitAccountModel().keepAliveIfNeeded()
         }
       }
     }
