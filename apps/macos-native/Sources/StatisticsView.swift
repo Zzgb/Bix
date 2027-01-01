@@ -1,4 +1,3 @@
-import Charts
 import Foundation
 import SwiftUI
 
@@ -6,7 +5,9 @@ import SwiftUI
 private final class StatisticsViewModel: ObservableObject {
   @Published var days: Int = 7
   @Published var selectedProfileId: String?
-  @Published var hoveredDay: Date?
+  @Published var hoveredDateKey: String?
+  /// 热力图显示的序列：both / download / upload。
+  @Published var seriesFilter: String = "both"
 }
 
 /// 流量统计区块（嵌入「日志与统计」页）：按当前配置展示日汇总、趋势和域名排行。
@@ -140,7 +141,7 @@ struct StatisticsContent: View {
         Text("所选区间内暂无流量记录。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
       } else {
         trendReadout
-        trendChart
+        trendHeatmap
         Divider().opacity(0.4)
         dailyRows
       }
@@ -150,130 +151,222 @@ struct StatisticsContent: View {
 
   private var trendReadout: some View {
     HStack(spacing: 10) {
-      legendChip(color: .blue, label: "上传")
-      legendChip(color: .green, label: "下载")
+      Picker("显示", selection: $model.seriesFilter) {
+        Text("两者").tag("both")
+        Text("下载").tag("download")
+        Text("上传").tag("upload")
+      }
+      .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 172)
+      heatLegend
       Spacer(minLength: 8)
-      if let hovered = hoveredRow(in: periodRows) {
-        Text("\(shortDate(hovered.date))  ↑ \(nodexBytes(hovered.upload))  ↓ \(nodexBytes(hovered.download))  合计 \(nodexBytes((hovered.upload ?? 0) + (hovered.download ?? 0)))")
+      if let key = model.hoveredDateKey, let day = trendDays.first(where: { $0.key == key }) {
+        Text("\(shortDate(day.key))  ↑ \(nodexBytes(day.upload))  ↓ \(nodexBytes(day.download))  合计 \(nodexBytes(day.upload + day.download))")
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(.primary.opacity(0.82))
           .monospacedDigit()
-          .transition(.opacity)
-      } else if periodRows.count < 2 {
-        Text("仅一天数据：显示当天上传与下载").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
       } else {
         Text("悬停查看每日明细").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
       }
     }
   }
 
-  private func legendChip(color: Color, label: String) -> some View {
-    HStack(spacing: 4) {
-      Circle().fill(color.opacity(0.85)).frame(width: 7, height: 7)
-      Text(label).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.72))
+  private var heatLegend: some View {
+    HStack(spacing: 10) {
+      if model.seriesFilter != "upload" { rampLegend(color: .green, label: "下载") }
+      if model.seriesFilter != "download" { rampLegend(color: .blue, label: "上传") }
+      if model.seriesFilter == "both" {
+        Text("每格左半下载 · 右半上传").font(.system(size: 10.5)).foregroundStyle(.primary.opacity(0.55))
+      }
     }
   }
 
-  /// 两条独立序列：下载（绿色渐变面积 + 描边）与上传（蓝色描边），都从 0 起，图例与数据一一对应。
-  /// 只有一天数据时没有趋势可画，用带数值标注的两个点表示当天上传与下载，不再切换成另一种图型。
-  private var trendChart: some View {
-    let rows = periodRows
-    return Chart {
-      ForEach(rows, id: \.date) { row in
-        let day = chartDate(row.date)
-        if rows.count > 1 {
-          AreaMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
-            .interpolationMethod(.catmullRom)
-            .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.32), Color.green.opacity(0.03)], startPoint: .top, endPoint: .bottom))
-          LineMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
-            .interpolationMethod(.catmullRom)
-            .foregroundStyle(Color.green.opacity(0.9))
-            .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round))
-          LineMark(x: .value("日期", day, unit: .day), y: .value("上传", row.upload ?? 0))
-            .interpolationMethod(.catmullRom)
-            .foregroundStyle(Color.blue.opacity(0.9))
-            .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        } else {
-          PointMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
-            .symbolSize(80)
-            .foregroundStyle(Color.green)
-            .annotation(position: .top, spacing: 4) { trendValueLabel(nodexBytes(row.download)) }
-          PointMark(x: .value("日期", day, unit: .day), y: .value("上传", row.upload ?? 0))
-            .symbolSize(80)
-            .foregroundStyle(Color.blue)
-            .annotation(position: .bottom, spacing: 4) { trendValueLabel(nodexBytes(row.upload)) }
-        }
+  private func rampLegend(color: Color, label: String) -> some View {
+    HStack(spacing: 3) {
+      Text(label).font(.system(size: 10.5)).foregroundStyle(.primary.opacity(0.72))
+      Text("少").font(.system(size: 10)).foregroundStyle(.primary.opacity(0.55))
+      ForEach(0...4, id: \.self) { level in
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+          .fill(heatColor(level, base: color))
+          .frame(width: 9, height: 9)
       }
-      if let hovered = hoveredRow(in: rows), rows.count > 1 {
-        RuleMark(x: .value("日期", chartDate(hovered.date), unit: .day))
-          .foregroundStyle(Color.primary.opacity(0.14))
-        PointMark(x: .value("日期", chartDate(hovered.date), unit: .day), y: .value("下载", hovered.download ?? 0))
-          .symbolSize(40)
-          .foregroundStyle(Color.green)
-        PointMark(x: .value("日期", chartDate(hovered.date), unit: .day), y: .value("上传", hovered.upload ?? 0))
-          .symbolSize(40)
-          .foregroundStyle(Color.blue)
-      }
+      Text("多").font(.system(size: 10)).foregroundStyle(.primary.opacity(0.55))
     }
-    .chartXAxis {
-      AxisMarks(values: .automatic(desiredCount: 6)) { _ in
-        AxisGridLine().foregroundStyle(.primary.opacity(0.07))
-        AxisValueLabel(centered: true)
-          .font(.system(size: 9.5))
-          .foregroundStyle(.primary.opacity(0.62))
-      }
-    }
-    .chartYAxis {
-      AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
-        AxisGridLine().foregroundStyle(.primary.opacity(0.07))
-        AxisValueLabel {
-          if let bytes = value.as(Int64.self) {
-            Text(nodexBytes(bytes))
-              .font(.system(size: 9.5))
-              .foregroundStyle(.primary.opacity(0.62))
-              .monospacedDigit()
-          }
-        }
-      }
-    }
-    .chartOverlay { proxy in
-      GeometryReader { _ in
-        Rectangle().fill(Color.clear)
-          .contentShape(Rectangle())
-          .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-              if let day = proxy.value(at: location, as: (Date, Int64).self)?.0 {
-                model.hoveredDay = day
-              }
-            case .ended:
-              model.hoveredDay = nil
-            }
-          }
-      }
-    }
-    .frame(height: 176)
-    .animation(.easeOut(duration: 0.12), value: model.hoveredDay)
   }
 
-  private func trendValueLabel(_ text: String) -> some View {
-    Text(text)
-      .font(.system(size: 10.5, weight: .medium))
-      .foregroundStyle(.primary.opacity(0.82))
-      .monospacedDigit()
+  // MARK: - 趋势热力图（GitHub 提交热力图样式）
+
+  private struct TrendDay: Identifiable {
+    let key: String
+    let date: Date
+    let weekday: Int
+    let upload: Int64
+    let download: Int64
+    var id: String { key }
   }
 
-  private func hoveredRow(in rows: [NativeTrafficDay]) -> NativeTrafficDay? {
-    guard let day = model.hoveredDay else { return nil }
-    return rows.min { abs(chartDate($0.date).timeIntervalSince(day)) < abs(chartDate($1.date).timeIntervalSince(day)) }
+  private static let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
+  private static let monthNames = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"]
+
+  private var utcCalendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+    return calendar
   }
 
-  private func chartDate(_ key: String) -> Date {
+  private var dayKeyFormatter: DateFormatter {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "UTC")
     formatter.dateFormat = "yyyy-MM-dd"
-    return (formatter.date(from: key) ?? Date()).addingTimeInterval(12 * 3600)
+    return formatter
+  }
+
+  /// 区间内每一天（含没有记录的日子），按 UTC 自然日对齐。
+  private var trendDays: [TrendDay] {
+    let formatter = dayKeyFormatter
+    let calendar = utcCalendar
+    guard let start = formatter.date(from: cutoffKey), let end = formatter.date(from: todayKey) else { return [] }
+    var byKey: [String: NativeTrafficDay] = [:]
+    for row in result?.rows ?? [] { byKey[row.date] = row }
+    var days: [TrendDay] = []
+    var cursor = start
+    while cursor <= end {
+      let key = formatter.string(from: cursor)
+      let row = byKey[key]
+      let weekday = (calendar.component(.weekday, from: cursor) + 5) % 7
+      days.append(TrendDay(key: key, date: cursor, weekday: weekday, upload: row?.upload ?? 0, download: row?.download ?? 0))
+      guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+      cursor = next
+    }
+    return days
+  }
+
+  /// 按周分列：每列 7 格（周一到周日），区间外的位置留空。
+  private var trendWeeks: [[TrendDay?]] {
+    var weeks: [[TrendDay?]] = []
+    var current = [TrendDay?](repeating: nil, count: 7)
+    for day in trendDays {
+      current[day.weekday] = day
+      if day.weekday == 6 {
+        weeks.append(current)
+        current = [TrendDay?](repeating: nil, count: 7)
+      }
+    }
+    if current.contains(where: { $0 != nil }) { weeks.append(current) }
+    return weeks
+  }
+
+  private var heatCellSize: CGFloat {
+    switch trendDays.count {
+    case ..<15: return 22
+    case ..<32: return 18
+    default: return 14
+    }
+  }
+
+  /// 分位数阈值：按当前区间的数据自适应，异常大值不会把其余天数压成同一档。
+  private func quartileThresholds(_ values: [Int64]) -> [Int64] {
+    let nonZero = values.filter { $0 > 0 }.sorted()
+    guard nonZero.count > 1, nonZero.first != nonZero.last else { return [] }
+    func quantile(_ p: Double) -> Int64 { nonZero[min(nonZero.count - 1, Int(Double(nonZero.count - 1) * p))] }
+    return [quantile(0.25), quantile(0.5), quantile(0.75)]
+  }
+
+  private func heatLevel(_ value: Int64, _ thresholds: [Int64]) -> Int {
+    guard value > 0 else { return 0 }
+    guard !thresholds.isEmpty else { return 2 }
+    var level = 1
+    for threshold in thresholds where value > threshold { level += 1 }
+    return min(level, 4)
+  }
+
+  private func heatColor(_ level: Int, base: Color) -> Color {
+    switch level {
+    case 1: return base.opacity(0.28)
+    case 2: return base.opacity(0.48)
+    case 3: return base.opacity(0.72)
+    case 4: return base.opacity(0.98)
+    default: return Color.primary.opacity(0.07)
+    }
+  }
+
+  private func monthLabel(for week: [TrendDay?]) -> String {
+    guard let first = week.compactMap({ $0 }).first else { return "" }
+    let calendar = utcCalendar
+    guard calendar.component(.day, from: first.date) <= 7 else { return "" }
+    return Self.monthNames[calendar.component(.month, from: first.date) - 1]
+  }
+
+  private var trendHeatmap: some View {
+    let days = trendDays
+    let uploadThresholds = quartileThresholds(days.map(\.upload))
+    let downloadThresholds = quartileThresholds(days.map(\.download))
+    let size = heatCellSize
+    let weeks = trendWeeks
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 3) {
+        Color.clear.frame(width: 20, height: 1)
+        ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+          Text(monthLabel(for: week))
+            .font(.system(size: 9.5))
+            .foregroundStyle(.primary.opacity(0.55))
+            .frame(width: size, alignment: .leading)
+        }
+      }
+      HStack(alignment: .top, spacing: 3) {
+        VStack(spacing: 3) {
+          ForEach(0..<7, id: \.self) { index in
+            Text(index % 2 == 0 ? Self.weekdayNames[index] : "")
+              .font(.system(size: 9.5))
+              .foregroundStyle(.primary.opacity(0.55))
+              .frame(width: 20, height: size, alignment: .trailing)
+          }
+        }
+        ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+          VStack(spacing: 3) {
+            ForEach(0..<7, id: \.self) { index in
+              if let day = week[index] {
+                heatCell(day, upload: heatLevel(day.upload, uploadThresholds), download: heatLevel(day.download, downloadThresholds), size: size)
+              } else {
+                Color.clear.frame(width: size, height: size)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func heatCell(_ day: TrendDay, upload: Int, download: Int, size: CGFloat) -> some View {
+    let showUpload = model.seriesFilter != "download"
+    let showDownload = model.seriesFilter != "upload"
+    return ZStack {
+      if showUpload && showDownload {
+        HStack(spacing: 0) {
+          Rectangle().fill(heatColor(download, base: .green)).frame(width: size / 2)
+          Rectangle().fill(heatColor(upload, base: .blue)).frame(width: size / 2)
+        }
+      } else if showDownload {
+        Rectangle().fill(heatColor(download, base: .green))
+      } else {
+        Rectangle().fill(heatColor(upload, base: .blue))
+      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 3, style: .continuous)
+        .stroke(model.hoveredDateKey == day.key ? Color.primary.opacity(0.6) : Color.clear, lineWidth: 1)
+    )
+    .onHover { inside in
+      if inside {
+        model.hoveredDateKey = day.key
+      } else if model.hoveredDateKey == day.key {
+        model.hoveredDateKey = nil
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(day.key) 上传 \(nodexBytes(day.upload)) 下载 \(nodexBytes(day.download))")
   }
 
   private var dailyRows: some View {
