@@ -1,6 +1,6 @@
 cask "bix" do
-  version "1.1.3"
-  sha256 "1fefd9d62824a1b820be20419d3a538f1029cfe9c8dd2ebe3441af14623f7263"
+  version "1.1.4"
+  sha256 "08aabec86bea0a17de5c86832ecb74a8d08472c15f2e2326b7d7034494cdbdc9"
 
   url "https://github.com/Zzgb/Bix/releases/download/v#{version}/bix-macos-arm64.dmg"
   name "Bix"
