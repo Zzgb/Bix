@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/rand/v2"
 	"net/netip"
+	"net/url"
 	"strings"
 	"unicode"
 
@@ -101,7 +102,16 @@ func (options *routingTraceOptions) metadata() (C.Metadata, error) {
 		metadata.Type = C.HTTPS
 	}
 
-	host := strings.TrimSuffix(strings.TrimSpace(options.Host), ".")
+	rawHost := strings.TrimSpace(options.Host)
+	// 支持直接粘贴完整 URL（如从浏览器复制）：先解析出主机名，再做域名/IP 校验。
+	if strings.Contains(rawHost, "://") {
+		parsed, err := url.Parse(rawHost)
+		if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+			return metadata, failure("INVALID_REQUEST", "请输入目标域名或 IP 地址", false)
+		}
+		rawHost = parsed.Hostname()
+	}
+	host := strings.TrimSuffix(rawHost, ".")
 	if address, err := traceAddress(host); err == nil {
 		metadata.DstIP = address
 		options.Host = address.String()

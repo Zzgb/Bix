@@ -18,6 +18,12 @@ final class DisplayPreferences: ObservableObject {
   /// 主窗口关闭或 App 隐藏时隐藏 Dock 图标，只保留菜单栏图标；默认开启。
   @Published var hideDockIconWhenWindowHidden: Bool { didSet { save("hideDockIconWhenWindowHidden", hideDockIconWhenWindowHidden) } }
 
+  /// 菜单栏图标左右键行为分别独立设置：默认左键显示菜单、右键显示主窗口；每一项都可单独改为显示菜单或显示主窗口。
+  static let menuBarClickMenu = "menu"
+  static let menuBarClickWindow = "window"
+  @Published var menuBarLeftClickAction: String { didSet { save("menuBarLeftClickAction", menuBarLeftClickAction) } }
+  @Published var menuBarRightClickAction: String { didSet { save("menuBarRightClickAction", menuBarRightClickAction) } }
+
   /// 上传与下载速率共用一个开关。
   @Published var showRates: Bool { didSet { save("showRates", showRates) } }
   @Published var showTodayTraffic: Bool { didSet { save("showTodayTraffic", showTodayTraffic) } }
@@ -40,6 +46,10 @@ final class DisplayPreferences: ObservableObject {
     let savedAppearance = defaults.string(forKey: Self.prefix + "appearanceMode") ?? "system"
     appearanceMode = ["system", "light", "dark"].contains(savedAppearance) ? savedAppearance : "system"
     hideDockIconWhenWindowHidden = Self.load(defaults, "hideDockIconWhenWindowHidden")
+    let savedLeftClick = defaults.string(forKey: Self.prefix + "menuBarLeftClickAction") ?? Self.menuBarClickMenu
+    menuBarLeftClickAction = [Self.menuBarClickMenu, Self.menuBarClickWindow].contains(savedLeftClick) ? savedLeftClick : Self.menuBarClickMenu
+    let savedRightClick = defaults.string(forKey: Self.prefix + "menuBarRightClickAction") ?? Self.menuBarClickWindow
+    menuBarRightClickAction = [Self.menuBarClickMenu, Self.menuBarClickWindow].contains(savedRightClick) ? savedRightClick : Self.menuBarClickWindow
     showRates = Self.load(defaults, "showRates")
     showTodayTraffic = Self.load(defaults, "showTodayTraffic")
     showSubscriptionUsage = Self.load(defaults, "showSubscriptionUsage")

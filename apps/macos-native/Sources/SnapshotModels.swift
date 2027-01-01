@@ -49,6 +49,8 @@ struct NativeProxyNodeInfo: Decodable {
   var name: String?
   var type: String?
   var delay: Int?
+  /// 内核最近一次测速失败时为空/失败标记：值 "failed" 表示该节点当前无法连通（如超时）。
+  var delayStatus: String?
 }
 
 struct NativeRecordCounts: Decodable {
@@ -117,18 +119,14 @@ struct NativeStoredProfile: Decodable, Identifiable {
   var homepage: String?
   /// 旧客户端保存在订阅记录里的自定义规则；首次使用原生规则页时只读接管。
   var routingRules: [NativeCustomRule]?
-  /// 旧客户端保存的自定义远程规则集（只读展示）。
-  var remoteRuleProviders: [NativeStoredRemoteRuleProvider]?
   /// 旧客户端保存的链式节点；原生首次使用时接管到原生存储。
   var proxyChains: [NativeProxyChain]?
-}
-
-struct NativeStoredRemoteRuleProvider: Decodable {
-  var name: String
-  var url: String?
-  var behavior: String?
-  var format: String?
-  var interval: Int?
+  /// 账号订阅绑定的账号标识（站点 origin + 账号 id，登录时写入、不可修改）；未绑定账号时为 nil。
+  var accountKey: String?
+  /// 账号订阅绑定的账号显示名（用户名/邮箱），仅用于展示。
+  var accountName: String?
+  /// 账号订阅绑定的面板站点 origin。
+  var accountSite: String?
 }
 
 

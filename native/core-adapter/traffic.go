@@ -59,7 +59,9 @@ type trafficResult struct {
 	RetentionDays int               `json:"retentionDays"`
 	Today         string            `json:"today"`
 	Rows          []trafficDay      `json:"rows"`
-	Breakdown     *trafficBreakdown `json:"breakdown,omitempty"`
+	// Profiles 列出本地仍保有流量记录的全部订阅标识（含已删除订阅），供界面识别历史数据。
+	Profiles  []string           `json:"profiles,omitempty"`
+	Breakdown *trafficBreakdown `json:"breakdown,omitempty"`
 }
 
 type trafficRecorder struct {
@@ -240,13 +242,23 @@ func (e *Engine) trafficCommandLocked(method, payload string) (trafficResult, er
 	now := e.trafficNowLocked()
 	e.sampleTrafficLocked(now)
 	result, err := e.updateTrafficLocked(now, options.ProfileIDs, clear, options.RetentionDays)
-	if err != nil || method != "traffic.get" || options.Days == 0 || len(options.ProfileIDs) == 0 {
+	if err != nil || method != "traffic.get" || options.Days == 0 {
 		return result, err
 	}
 	// 排行统计按需读取，与设置、备份及旧版客户端隔离。多天聚合与排序期间
 	// 不占用内核生命周期锁，读事务内重新取同一版本的日汇总，防止并发清空后出现旧总额。
+	// 未指定 profileIds（nil）表示全部历史订阅：使用汇总阶段列出的本地全部记录标识。
+	rankingProfiles := options.ProfileIDs
+	if rankingProfiles == nil {
+		rankingProfiles = result.Profiles
+	}
+	if len(rankingProfiles) == 0 {
+		// 没有可排行历史时仍按保留天数夹取区间，与 readTrafficRanking 返回的 days 保持一致。
+		result.Breakdown = paginateTraffic(make(trafficEntries), min(options.Days, result.RetentionDays), options.Page)
+		return result, nil
+	}
 	directory := trafficDirectory(e.dataDir)
 	e.mu.Unlock()
 	defer e.mu.Lock()
-	return readTrafficRanking(directory, now, options.ProfileIDs, options.Days, options.Page)
+	return readTrafficRanking(directory, now, rankingProfiles, options.Days, options.Page)
 }

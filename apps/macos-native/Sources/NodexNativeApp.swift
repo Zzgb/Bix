@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Darwin
 import SwiftUI
+import UserNotifications
 
 @main
 enum NodexNativeMain {
@@ -32,6 +33,8 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
+    // 规则命中、操作结果等系统通知共用同一个中心：前台时也以横幅展示。
+    UNUserNotificationCenter.current().delegate = self
     if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
     // 应用内更新握手：更新助手经 open --env 注入随机 id，启动确认后回发，
     // 助手据此保留新版（此前宿主从未回发，应用内更新会误判回滚）。
@@ -246,4 +249,11 @@ enum MenuBarIcon {
     fallback.isTemplate = true
     return fallback
   }()
+}
+
+extension NativeAppDelegate: UNUserNotificationCenterDelegate {
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    // 应用在前台时也显示右上角横幅；规则命中与操作结果使用同一路径。
+    completionHandler([.banner, .list, .sound])
+  }
 }

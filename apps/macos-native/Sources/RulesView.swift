@@ -132,7 +132,14 @@ struct RulesView: View {
     PageScaffold(title: "规则") {
       notices
       if store.activeProfile == nil {
-        NodexNotice(symbol: "tray", text: "尚未导入订阅。", tint: .secondary)
+        // 自定义规则是用户级全局数据，不依赖订阅：没有订阅时仍可新增、导入、排序与开关。
+        topBar
+        if model.tab == .custom {
+          searchBar
+          customSection
+        } else {
+          NodexNotice(symbol: "tray", text: "最终规则与规则测试来自订阅配置，请先导入并连接订阅；自定义规则仍可正常管理。", tint: .secondary)
+        }
       } else {
         topBar
         if model.tab != .test { searchBar }
@@ -144,6 +151,8 @@ struct RulesView: View {
       }
     }
     .task(id: "\(store.activeProfileId ?? "")-\(store.activeProfile?.revision ?? "")-\(store.isRunning)-\(store.isInteractive)") {
+      // 先让切页后的第一帧画出来，再处理可能较重的离线预览/规则解析，避免点击导航时卡一下。
+      await Task.yield()
       store.ensureOfflinePreview()
       store.ensureConfigRules()
       consumePendingRuleRequests()
@@ -271,9 +280,9 @@ struct RulesView: View {
   private var ruleTestSection: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 12) {
-        Text("输入完整域名或 IP，测试它命中哪条最终规则、从哪个出口发出。").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
+        Text("输入域名、IP 或完整 URL（自动识别其中的主机名），测试它命中哪条最终规则、从哪个出口发出。").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
         HStack(spacing: 10) {
-          TextField("例如 www.example.com 或 1.1.1.1", text: $model.traceHost)
+          TextField("例如 www.example.com、1.1.1.1 或 https://example.com/path", text: $model.traceHost)
             .textFieldStyle(.roundedBorder).font(.system(size: 13, design: .monospaced)).disabled(model.tracing)
           Button(model.tracing ? "正在测试…" : "测试") { runRuleTest() }
             .buttonStyle(.borderedProminent)

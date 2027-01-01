@@ -46,6 +46,7 @@ func (e *Engine) routingRulesLocked(method, payload string) (any, error) {
 		if rule.IsDisabled() != *options.Disabled {
 			rule.SetDisabled(*options.Disabled)
 			e.resetUDPRoutesLocked()
+			e.closeReroutedTCPConnectionsLocked()
 		}
 		e.egressCache = nil
 		return ruleHit(*options.Index, rule), nil

@@ -224,6 +224,14 @@ func (e *Engine) updateTrafficLocked(now time.Time, profiles []string, clear boo
 
 func aggregateTraffic(store trafficStore, now time.Time, profiles []string) trafficResult {
 	result := trafficResult{RetentionDays: store.RetentionDays, Today: now.Format(trafficDate), Rows: []trafficDay{}}
+	for id := range store.Profiles {
+		result.Profiles = append(result.Profiles, id)
+	}
+	sort.Strings(result.Profiles)
+	// profiles 为 nil 表示不限定订阅：聚合本地全部历史记录（含已删除订阅）。显式空切片仍表示不选任何订阅。
+	if profiles == nil {
+		profiles = result.Profiles
+	}
 	aggregated := make(map[string]trafficAmount)
 	seen := make(map[string]bool, len(profiles))
 	for _, profile := range profiles {

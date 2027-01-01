@@ -2,17 +2,15 @@ import AppKit
 import Combine
 import SwiftUI
 
-enum NodeSidePage {
-  case airports
-  case groups
-  case nodes
-}
-
-/// 菜单面板的布局与侧栏状态。StatusBarController 订阅这些值让 NSPopover 尺寸随内容自适应。
+/// 菜单面板的布局与侧栏状态。StatusBarController 订阅这些值让 NSPopover 尺寸随主菜单实际高度与侧栏开关变化。
 @MainActor
 final class MenuPanelLayout: ObservableObject {
+  /// 菜单面板高度上限：主菜单按真实内容高度自适应，最高不超过该值；三级节点侧栏与主菜单同高，不单独决定高度。
+  static let maxPanelHeight: CGFloat = 700
+  static let mainWidth: CGFloat = 360
+  static let cascadeWidth: CGFloat = 552
+  /// 主菜单实际高度（真实内容高度，上限 maxPanelHeight）；三级侧栏跟随这个高度。
   @Published var mainHeight: CGFloat = 540
-  @Published var cascadeHeight: CGFloat = 420
   @Published var nodePanelOpen = false
   @Published var airportId: String?
   @Published var groupName: String?
@@ -30,11 +28,10 @@ final class MenuPanelLayout: ObservableObject {
   func closeNodePanel() { nodePanelOpen = false }
 }
 
-/// 菜单栏点开后的自绘面板：左侧是常驻主菜单，点「节点选择」时右侧滑出一列节点侧栏
-/// （机场 → 策略组 → 节点），不把主菜单整页替换。面板高度由主菜单真实内容高度决定。
+/// 菜单栏点开后的自绘面板：左侧是常驻主菜单，点「订阅与节点」时右侧滑出三列节点侧栏
+/// （订阅 → 策略组 → 节点），不把主菜单整页替换。高度按主菜单实际内容自适应（上限 maxPanelHeight），主菜单与侧栏同高。
 struct MenuPanelView: View {
   @EnvironmentObject private var store: CoreStore
-  @EnvironmentObject private var prefs: DisplayPreferences
   @ObservedObject var layout: MenuPanelLayout
   let closePopover: () -> Void
 
@@ -43,85 +40,32 @@ struct MenuPanelView: View {
     self.closePopover = closePopover
   }
 
-  private var cascadeGroups: [NativeProxyGroup] {
-    store.isRunning ? store.groups : store.offlineProjectedGroups
-  }
-
-  private var cascadeSelectedGroup: NativeProxyGroup? {
-    if let requested = layout.groupName, let match = cascadeGroups.first(where: { $0.name == requested }) { return match }
-    return cascadeGroups.first { ($0.source ?? "subscription") != "internal" && $0.name != "GLOBAL" }
-      ?? cascadeGroups.first { $0.name != "GLOBAL" } ?? cascadeGroups.first
-  }
-
-  /// 三列子菜单共同高度：取三列中最多行数计算，随内容自适应，超过上限后各列内部滚动。
-  private var desiredCascadeHeight: CGFloat {
-    let rows = max(store.profiles.count, cascadeGroups.count, cascadeSelectedGroup?.nodeNames.count ?? 0)
-    return min(max(CGFloat(rows) * 42 + 70, 220), 620)
-  }
-
-  private var cascadeSignature: String {
-    "\(layout.nodePanelOpen)-\(store.profiles.count)-\(cascadeGroups.count)-\(cascadeSelectedGroup?.nodeNames.count ?? 0)-\(store.isRunning)"
-  }
-
-  private func syncCascadeHeight() {
-    let next = desiredCascadeHeight.rounded()
-    if layout.nodePanelOpen, abs(layout.cascadeHeight - next) > 0.5 { layout.cascadeHeight = next }
-  }
-
+  /// 面板高度 = 主菜单真实内容高度（不超过上限）；三级侧栏与主菜单同高，内容超出时各自内部滚动。
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
       // 隐藏滚动条：系统滚动条常显时会占掉右侧一条，内容被挤向左边、左右边距不对称。
       ScrollView(.vertical, showsIndicators: false) {
         MainMenuContent(layout: layout, closePopover: closePopover)
-          .frame(width: 360)
+          .frame(width: MenuPanelLayout.mainWidth)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .frame(width: 360, height: layout.mainHeight)
+      .frame(width: MenuPanelLayout.mainWidth, height: layout.mainHeight)
       if layout.nodePanelOpen {
         Rectangle()
           .fill(NodexTheme.sidebarDivider)
           .frame(width: 1)
-          .frame(height: layout.cascadeHeight)
-        NodeCascadePanel(layout: layout, closePopover: closePopover)
-          .frame(width: 552, height: layout.cascadeHeight)
+          .frame(height: layout.mainHeight)
+        NodeCascadePanel(layout: layout)
+          .frame(width: MenuPanelLayout.cascadeWidth, height: layout.mainHeight)
       }
     }
     .fixedSize(horizontal: true, vertical: false)
     .background(VisualEffectView(material: .popover, blending: .behindWindow))
-    .overlay(alignment: .top) {
-      if let toast = store.toast {
-        NoticeCapsule(
-          symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-          text: toast,
-          tint: store.toastIsSticky ? .orange : .green,
-          onDismiss: { store.dismissToast() }
-        )
-        .frame(maxWidth: 340)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.97), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: Color.black.opacity(0.2), radius: 12, x: 0, y: 4)
-        .padding(.top, 8)
-        .padding(.horizontal, 10)
-        .transition(.move(edge: .top).combined(with: .opacity))
-      }
-    }
-    .animation(.easeInOut(duration: 0.2), value: store.toast)
-    .onPreferenceChange(MainMenuHeightKey.self) { height in
-      guard height > 80 else { return }
-      // 默认高度 = 顶部块到「复制终端代理命令」为止；其后的快捷开关与打开主窗口/退出需滚动查看。
-      let clamped = min(max(height.rounded(), 200), 780)
-      if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
-    }
-    .onChange(of: cascadeSignature) { _, _ in syncCascadeHeight() }
     // 切到直连后策略组悬空：立即收起节点侧栏。
     .onChange(of: store.mode) { _, mode in
       if mode == "direct" { layout.closeNodePanel() }
     }
-    .onAppear { syncCascadeHeight() }
   }
-}
-
-private struct MainMenuHeightKey: PreferenceKey {
-  static var defaultValue: CGFloat = 540
-  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 // MARK: - 主菜单列（常驻）
@@ -147,15 +91,27 @@ private struct MainMenuContent: View {
       .padding(.horizontal, 12)
       .padding(.top, 10)
       .padding(.bottom, 10)
-      .background(
-        GeometryReader { proxy in
-          Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
-        }
-      )
       actionsTail
         .padding(.horizontal, 12)
         .padding(.top, Self.blockSpacing)
         .padding(.bottom, 10)
+    }
+    .background(
+      GeometryReader { proxy in
+        Color.clear
+          .onAppear { updateMainMenuHeight(proxy.size.height) }
+          .onChange(of: proxy.size.height) { _, height in updateMainMenuHeight(height) }
+      }
+    )
+  }
+
+  /// 按主菜单真实占用的高度更新面板高度：内容少时自适应变矮，内容多时封顶 maxPanelHeight，超出部分由外层 ScrollView 滚动。
+  private func updateMainMenuHeight(_ height: CGFloat) {
+    guard height > 80 else { return }
+    let clamped = min(max(height.rounded(), 120), MenuPanelLayout.maxPanelHeight)
+    guard abs(layout.mainHeight - clamped) > 0.5 else { return }
+    DispatchQueue.main.async { [layout] in
+      if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
     }
   }
 
@@ -278,7 +234,10 @@ private struct MainMenuContent: View {
     }
     .menuCapsule()
     .task(id: "\(prefs.menuConnectionsCount)-\(store.isMenuPanelOpen)-\(store.isRunning)") {
-      guard store.isMenuPanelOpen, store.isRunning else { return }
+      guard store.isMenuPanelOpen, store.isRunning else {
+        store.clearMenuConnections()
+        return
+      }
       // 打开面板先采一帧做基线，半秒后采第二帧算出速率，之后每秒更新一次。
       var seeded = false
       while !Task.isCancelled, store.isMenuPanelOpen, store.isRunning {
@@ -397,14 +356,8 @@ private struct MainMenuContent: View {
     }
   }
 
-  private var statusColor: Color {
-    if store.busy || store.isChanging { return .orange }
-    switch store.state {
-    case "running": return .green
-    case "error": return .red
-    default: return .secondary
-    }
-  }
+  /// 左上角状态灯与主页左下角「内核」灯同源：内核+节点健康为绿，节点超时黄灯，任一未连接红灯，直连/停止代理绿灯。
+  private var statusColor: Color { store.connectionLightColor }
 }
 
 private struct MenuSwitchRow: View {
@@ -432,7 +385,6 @@ private struct MenuSwitchRow: View {
 private struct NodeCascadePanel: View {
   @EnvironmentObject private var store: CoreStore
   @ObservedObject var layout: MenuPanelLayout
-  let closePopover: () -> Void
 
   private var groups: [NativeProxyGroup] {
     store.isRunning ? store.groups : store.offlineProjectedGroups
@@ -574,10 +526,10 @@ private struct NodeCascadePanel: View {
   }
 
   private func nodeDetail(for name: String, group: NativeProxyGroup, readyOffline: Bool, protocols: [String: String]) -> String? {
-    var parts: [String] = []
-    if let protocolLabel = nodexProtocolLabel(protocols[name]) { parts.append(protocolLabel) }
-    if name == group.displayedNow { parts.append(readyOffline ? "当前预选" : "当前节点") }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    _ = group
+    _ = readyOffline
+    // 选中状态只由右侧对勾表示，不再在节点名后追加「当前节点 / 当前预选」文字。
+    return nodexProtocolLabel(protocols[name])
   }
 }
 
@@ -839,77 +791,5 @@ private struct PanelModeCapsule: View {
     .background(Capsule().fill(Color.primary.opacity(0.065)))
     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
     .opacity(enabled ? 1 : 0.6)
-  }
-}
-
-private struct PanelSelectRow: View {
-  let title: String
-  let detail: String?
-  let selected: Bool
-  let trailing: String?
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 9) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
-          if let detail, !detail.isEmpty {
-            Text(detail).font(.system(size: 10.5)).foregroundStyle(.primary.opacity(0.76)).lineLimit(1).truncationMode(.middle)
-          }
-        }
-        Spacer(minLength: 6)
-        if let trailing {
-          Text(trailing).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1)
-        }
-        if selected {
-          Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Color.accentColor)
-        } else {
-          Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.4))
-        }
-      }
-      .padding(.horizontal, 9)
-      .padding(.vertical, 7)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.045))
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-  }
-}
-
-private struct SideEmptyState: View {
-  let symbol: String
-  let text: String
-
-  var body: some View {
-    VStack(spacing: 10) {
-      Image(systemName: symbol).font(.system(size: 24, weight: .light)).foregroundStyle(.primary.opacity(0.6))
-      Text(text).font(.system(size: 12.5)).foregroundStyle(.primary).multilineTextAlignment(.center)
-    }
-    .padding(24)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-private struct SideFailureState: View {
-  let message: String
-  let onBack: () -> Void
-  let retry: (() -> Void)?
-
-  var body: some View {
-    VStack(spacing: 12) {
-      Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 22)).foregroundStyle(.orange)
-      Text(message).font(.system(size: 12)).foregroundStyle(.primary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 8) {
-        if let retry { Button("重试") { retry() }.buttonStyle(.borderedProminent).controlSize(.small) }
-        Button("返回") { onBack() }.buttonStyle(.bordered).controlSize(.small)
-      }
-    }
-    .padding(20)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

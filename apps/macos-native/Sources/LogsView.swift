@@ -1,20 +1,65 @@
+import Combine
 import Foundation
 import SwiftUI
+
+/// 日志排序方式：默认按时间倒序（最新在前），也可切换为时间正序（最早在前）。
+private enum LogsSortOrder: String, CaseIterable, Identifiable {
+  case newest
+  case oldest
+
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .newest: return "时间倒序"
+    case .oldest: return "时间正序"
+    }
+  }
+}
 
 @MainActor
 private final class LogsViewModel: ObservableObject {
   @Published var filter: String = "all"
+  @Published var sortOrder: LogsSortOrder = .newest
   @Published var page: Int = 0
+  @Published private(set) var logs: [NativeLogRecord] = []
+  @Published private(set) var logsError: String?
+  @Published private(set) var isInteractive = false
+  private let store: CoreStore
+  private var cancellables = Set<AnyCancellable>()
+
+  init(store: CoreStore) {
+    self.store = store
+    // 只订阅日志页用到的数据：主轮询每秒更新速率/快照时不再重算整个日志与统计页面。
+    store.$logs
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in self?.logs = value }
+      .store(in: &cancellables)
+    store.$logsError
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in self?.logsError = value }
+      .store(in: &cancellables)
+    Publishers.CombineLatest(store.$isMainWindowVisible, store.$isMenuPanelOpen)
+      .map { $0 || $1 }
+      .removeDuplicates()
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in self?.isInteractive = value }
+      .store(in: &cancellables)
+  }
 }
 
 /// 运行日志区块（嵌入「日志与统计」页）：实时读取内核日志，支持级别过滤与清空。
 struct LogsContent: View {
-  @EnvironmentObject private var store: CoreStore
-  @StateObject private var model = LogsViewModel()
+  private let store: CoreStore
+  @StateObject private var model: LogsViewModel
   private let pageSize = 20
 
+  init(store: CoreStore) {
+    self.store = store
+    _model = StateObject(wrappedValue: LogsViewModel(store: store))
+  }
+
   private var filtered: [NativeLogRecord] {
-    store.logs.filter { record in
+    let matched = model.logs.filter { record in
       let level = (record.level ?? "info").lowercased()
       switch model.filter {
       case "error": return level == "error"
@@ -23,6 +68,51 @@ struct LogsContent: View {
       default: return true
       }
     }
+    return matched.enumerated().sorted { lhs, rhs in
+      let order = Self.compareLogTime(lhs.element, rhs.element)
+      if order != 0 {
+        return model.sortOrder == .newest ? order > 0 : order < 0
+      }
+      // 时间相同（或都无法解析）时按日志序号排，再相同则保持内核返回的先后顺序。
+      let leftID = lhs.element.id ?? 0
+      let rightID = rhs.element.id ?? 0
+      if leftID != rightID {
+        return model.sortOrder == .newest ? leftID > rightID : leftID < rightID
+      }
+      return lhs.offset < rhs.offset
+    }.map(\.element)
+  }
+
+  /// 比较两条日志的时间：优先解析 RFC3339 时间戳，解析失败时退回字符串比较。
+  private static func compareLogTime(_ lhs: NativeLogRecord, _ rhs: NativeLogRecord) -> Int {
+    let leftDate = Self.parseLogDate(lhs.time)
+    let rightDate = Self.parseLogDate(rhs.time)
+    if let leftDate, let rightDate {
+      if leftDate == rightDate { return 0 }
+      return leftDate < rightDate ? -1 : 1
+    }
+    let leftText = lhs.time ?? ""
+    let rightText = rhs.time ?? ""
+    if leftText == rightText { return 0 }
+    return leftText < rightText ? -1 : 1
+  }
+
+  private static let isoWithFraction: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }()
+
+  private static let isoWithoutFraction: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+  }()
+
+  private static func parseLogDate(_ value: String?) -> Date? {
+    guard let value, !value.isEmpty else { return nil }
+    if let date = Self.isoWithFraction.date(from: value) { return date }
+    return Self.isoWithoutFraction.date(from: value)
   }
 
   private var pageCount: Int { max(1, Int(ceil(Double(filtered.count) / Double(pageSize)))) }
@@ -37,17 +127,18 @@ struct LogsContent: View {
       notices
       toolbar
       if filtered.isEmpty {
-        NodexNotice(symbol: "doc.text", text: store.logs.isEmpty ? "暂无日志。" : "当前筛选条件下没有日志。", tint: .secondary)
+        NodexNotice(symbol: "doc.text", text: model.logs.isEmpty ? "暂无日志。" : "当前筛选条件下没有日志。", tint: .secondary)
       } else {
         logList
       }
     }
     .onDisappear { store.clearLogsCache() }
     .onChange(of: model.filter) { _, _ in model.page = 0 }
+    .onChange(of: model.sortOrder) { _, _ in model.page = 0 }
     .onChange(of: filtered.count) { _, _ in if model.page >= pageCount { model.page = max(0, pageCount - 1) } }
-    .task(id: store.isInteractive) {
-      guard store.isInteractive else { return }
-      while !Task.isCancelled, store.isInteractive {
+    .task(id: model.isInteractive) {
+      guard model.isInteractive else { return }
+      while !Task.isCancelled, model.isInteractive {
         await store.refreshLogs()
         do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { break }
       }
@@ -71,6 +162,13 @@ struct LogsContent: View {
       .pickerStyle(.segmented)
       .labelsHidden()
       .frame(maxWidth: 320)
+      Picker("排序", selection: $model.sortOrder) {
+        ForEach(LogsSortOrder.allCases) { order in
+          Text(order.title).tag(order)
+        }
+      }
+      .pickerStyle(.menu)
+      .fixedSize()
       Text("共 \(filtered.count) 条可见 · 每页 \(pageSize) 条 · 每 2 秒自动刷新")
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74))
       Spacer()
@@ -83,7 +181,7 @@ struct LogsContent: View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "doc.text.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
-        Text("运行日志（最近 \(store.logs.count) 条）").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
+        Text("运行日志（最近 \(model.logs.count) 条）").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
         Spacer()
         Text("每页 \(pageSize) 条").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
       }

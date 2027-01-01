@@ -96,7 +96,7 @@ swiftc -O -parse-as-library -swift-version 5 \
   "$build_dir/libNodexCore.a" -framework CoreFoundation \
   -framework Foundation -framework AppKit -framework SwiftUI -framework Combine \
   -framework Security -framework CryptoKit -framework CFNetwork -framework Network \
-  -framework ServiceManagement -framework SystemConfiguration \
+  -framework ServiceManagement -framework SystemConfiguration -framework LocalAuthentication \
   -lresolv "${swift_files[@]}" "$build_dir/NodexGoCore.o" \
   -o "$app_dir/Contents/MacOS/Bix"
 

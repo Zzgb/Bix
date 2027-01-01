@@ -57,7 +57,10 @@ struct SettingsView: View {
           detailContent
             .id(model.section)
             .task(id: model.section) {
-              if model.section == .general { await store.refreshTrafficRetention() }
+              if model.section == .general {
+                await store.refreshTrafficRetention()
+                await store.refreshNotificationPermissionStatus()
+              }
             }
         }
         .padding(.horizontal, 26)
@@ -124,9 +127,29 @@ struct SettingsView: View {
     }
   }
 
-  /// 菜单栏：信息显示 + 快捷入口合并为一组。
+  /// 菜单栏：点击行为 + 信息显示 + 快捷入口。
   private var menuSection: some View {
     VStack(alignment: .leading, spacing: 18) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("点击行为").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
+        VStack(alignment: .leading, spacing: 14) {
+          SettingsRow(title: "左键点击") {
+            Picker("左键点击", selection: $prefs.menuBarLeftClickAction) {
+              Text("显示菜单").tag(DisplayPreferences.menuBarClickMenu)
+              Text("显示主窗口").tag(DisplayPreferences.menuBarClickWindow)
+            }
+            .labelsHidden().pickerStyle(.menu).controlSize(.small)
+          }
+          SettingsRow(title: "右键点击") {
+            Picker("右键点击", selection: $prefs.menuBarRightClickAction) {
+              Text("显示菜单").tag(DisplayPreferences.menuBarClickMenu)
+              Text("显示主窗口").tag(DisplayPreferences.menuBarClickWindow)
+            }
+            .labelsHidden().pickerStyle(.menu).controlSize(.small)
+          }
+        }
+        .nodexCard()
+      }
       VStack(alignment: .leading, spacing: 12) {
         Text("显示信息").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
         VStack(alignment: .leading, spacing: 14) {
@@ -234,6 +257,16 @@ struct SettingsView: View {
           .labelsHidden()
           .pickerStyle(.menu)
           .disabled(store.autoUpdateRunning || !store.autoUpdateEnabled)
+        }
+        Divider().opacity(0.4)
+        SettingsRow(title: "节点自动测速间隔", subtitle: "自动检测当前所选节点的延迟与连通性，结果显示在节点页与三级菜单；最低 1 分钟") {
+          Picker("节点自动测速间隔", selection: Binding(get: { store.autoNodeProbeIntervalMinutes }, set: { store.setAutoNodeProbeIntervalMinutes($0) })) {
+            ForEach(CoreStore.autoNodeProbeIntervalOptions, id: \.self) { minutes in
+              Text("每 \(minutes) 分钟").tag(minutes)
+            }
+          }
+          .labelsHidden()
+          .pickerStyle(.menu)
         }
         Divider().opacity(0.4)
         SettingsRow(title: "立即更新全部订阅") {
@@ -346,8 +379,53 @@ struct SettingsView: View {
       }
       .nodexCard()
 
-      // 5. 浏览器自动化权限（高级权限项放最后）
+      // 5. 系统通知与浏览器自动化权限（高级权限项放最后）
+      notificationPermissionCard
       browserAutomationCard
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      Task { await store.refreshNotificationPermissionStatus() }
+    }
+  }
+
+  /// 系统通知权限：操作结果与规则命中共用；被拒绝时可在系统通知设置中重新开启，应用内右上角提示继续兜底。
+  private var notificationPermissionCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text("系统通知").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+        Text(notificationPermissionText)
+          .font(.system(size: 10.5, weight: .semibold))
+          .foregroundStyle(notificationPermissionColor)
+          .padding(.horizontal, 7).padding(.vertical, 2)
+          .background(notificationPermissionColor.opacity(0.12), in: Capsule())
+        Spacer()
+      }
+      Text("操作结果与规则命中通过 macOS 通知中心显示（应用在前台也显示右上角横幅）。拒绝或关闭通知后，操作结果会自动退回应用内右上角的兜底提示，不会没有任何反馈。")
+        .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 10) {
+        Spacer(minLength: 12)
+        Button("请求授权 / 重新授权") { store.requestNotificationPermission() }.buttonStyle(.bordered)
+        Button("打开系统通知设置") { store.openSystemNotificationSettings() }.buttonStyle(.bordered)
+      }
+    }
+    .nodexCard()
+  }
+
+  private var notificationPermissionText: String {
+    switch store.notificationPermissionStatus {
+    case "authorized": return "已授权"
+    case "provisional": return "已授权（临时）"
+    case "denied": return "已拒绝"
+    case "notDetermined": return "未请求"
+    default: return "检测中"
+    }
+  }
+
+  private var notificationPermissionColor: Color {
+    switch store.notificationPermissionStatus {
+    case "authorized", "provisional": return .green
+    case "denied": return .orange
+    default: return .secondary
     }
   }
 

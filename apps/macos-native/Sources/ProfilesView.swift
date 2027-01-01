@@ -7,6 +7,16 @@ import UniformTypeIdentifiers
 @MainActor
 private final class ProfilesViewModel: ObservableObject {
   @Published var showingImport = false
+  /// 打开「添加订阅」弹窗时默认停留的页签。
+  @Published var importInitialMode: ImportMode = .link
+  /// 账号登录取链接的用途：首次添加 / 重新获取 / 重置获取。
+  @Published var importPurpose: AccountLinkPurpose = .add
+  /// 重新获取/重置获取的目标订阅 id。
+  @Published var importTargetProfileId: String?
+  /// 重新获取/重置获取时预填的面板站点。
+  @Published var importInitialSite: String?
+  /// 每次打开弹窗自增，保证重新打开时导入卡片的状态（含登录表单）是全新的。
+  @Published var importRequestToken = 0
   @Published var sourceFilter: ProfileSource? = nil
   @Published var editingProfile: NativeStoredProfile?
 }
@@ -55,7 +65,6 @@ enum ProfileSource: String, CaseIterable, Identifiable {
 /// 订阅页：主界面只保留当前订阅摘要与订阅列表，新增订阅统一收进「添加订阅」弹窗。
 struct ProfilesView: View {
   @EnvironmentObject private var store: CoreStore
-  @EnvironmentObject private var navigation: AppNavigation
   @StateObject private var model = ProfilesViewModel()
 
   var body: some View {
@@ -68,7 +77,7 @@ struct ProfilesView: View {
           HStack {
             NodexSectionTitle(model.sourceFilter == nil ? "全部订阅（\(store.profiles.count)）" : "\(model.sourceFilter?.title ?? "")（\(filteredProfiles.count)）")
             Spacer()
-            Button("添加订阅") { model.showingImport = true }.buttonStyle(.borderedProminent).controlSize(.small)
+            Button("添加订阅") { openImport(.link) }.buttonStyle(.borderedProminent).controlSize(.small)
           }
           sourceFilterBar
           if filteredProfiles.isEmpty {
@@ -76,10 +85,12 @@ struct ProfilesView: View {
           }
           ForEach(filteredProfiles) { profile in
             ProfileRow(profile: profile, isActive: profile.id == store.activeProfileId,
-                       isRunning: store.isRunning, busy: store.busy || store.isChanging,
+                       isRunning: store.isRunning, busy: store.busy || store.isChanging || store.refreshingProfileId != nil || store.autoUpdateRunning,
                        refreshing: store.refreshingProfileId == profile.id || store.autoUpdatingProfileIds.contains(profile.id),
                        switchAction: { store.activateProfile(profile.id) },
-                       refreshAction: { store.refreshProfile(profile.id) },
+                       refreshAction: { refresh(profile) },
+                       refetchAction: { openAccountLink(profile, purpose: .refetch) },
+                       resetAction: { openAccountLink(profile, purpose: .reset) },
                        editAction: { model.editingProfile = profile },
                        copyLinkAction: { copyLink(profile) },
                        deleteAction: { confirmDelete(profile) })
@@ -88,7 +99,12 @@ struct ProfilesView: View {
       }
     }
     .sheet(isPresented: $model.showingImport) {
-      SubscriptionImportSheet(onClose: { model.showingImport = false })
+      SubscriptionImportSheet(initialMode: model.importInitialMode,
+                              purpose: model.importPurpose,
+                              targetProfileId: model.importTargetProfileId,
+                              initialSite: model.importInitialSite,
+                              onClose: { model.showingImport = false })
+        .id(model.importRequestToken)
         .environmentObject(store)
     }
     .sheet(item: $model.editingProfile) { profile in
@@ -105,6 +121,34 @@ struct ProfilesView: View {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url, forType: .string)
     store.flash("已复制订阅链接：\(profile.name)")
+  }
+
+  /// 打开「添加订阅」弹窗，并按入口决定默认页签与用途（普通添加入口停在订阅链接、用途为首次添加）。
+  private func openImport(_ mode: ImportMode, purpose: AccountLinkPurpose = .add, targetProfileId: String? = nil, initialSite: String? = nil) {
+    model.importInitialMode = mode
+    model.importPurpose = purpose
+    model.importTargetProfileId = targetProfileId
+    model.importInitialSite = initialSite
+    model.importRequestToken += 1
+    model.showingImport = true
+  }
+
+  /// 订阅卡片的「刷新」：账号订阅与链接订阅一样直接按保存的链接同步，不再依赖账号登录。
+  private func refresh(_ profile: NativeStoredProfile) {
+    Task { await store.refreshProfile(profile.id) }
+  }
+
+  /// 账号订阅的「重新登录获取链接」/「重置订阅链接」：打开弹窗停在 Flybit 账号登录页，并按订阅绑定预填站点。
+  private func openAccountLink(_ profile: NativeStoredProfile, purpose: AccountLinkPurpose) {
+    // 面板站点优先级：绑定时记录的站点 → 订阅声明的 FBoard apiUrl 来源 → 订阅链接所在域名（旧版未绑定订阅常需用 apiUrl）。
+    var site = profile.accountSite?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if site.isEmpty, let raw = profile.apiUrl, let url = URL(string: raw), let scheme = url.scheme, let host = url.host {
+      site = "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
+    }
+    if site.isEmpty, let raw = profile.url, let url = URL(string: raw), let scheme = url.scheme, let host = url.host {
+      site = "\(scheme)://\(host)"
+    }
+    openImport(.flybit, purpose: purpose, targetProfileId: profile.id, initialSite: site.isEmpty ? nil : site)
   }
 
   private var filteredProfiles: [NativeStoredProfile] {
@@ -139,7 +183,7 @@ struct ProfilesView: View {
         Text("可通过订阅链接、Flybit 账号或本地 YAML 文件添加订阅。").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.78))
       }
       Spacer()
-      Button("添加订阅") { model.showingImport = true }.buttonStyle(.borderedProminent)
+      Button("添加订阅") { openImport(.link) }.buttonStyle(.borderedProminent)
     }
     .nodexCard()
   }
@@ -230,6 +274,8 @@ private struct ProfileRow: View {
   let refreshing: Bool
   let switchAction: () -> Void
   let refreshAction: () -> Void
+  let refetchAction: () -> Void
+  let resetAction: () -> Void
   let editAction: () -> Void
   let copyLinkAction: () -> Void
   let deleteAction: () -> Void
@@ -275,21 +321,34 @@ private struct ProfileRow: View {
               .controlSize(.small)
               .disabled(busy || refreshing)
           }
-          if source == .flybit {
-            Button("复制链接") { copyLinkAction() }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
-              .disabled((profile.url ?? "").isEmpty)
-          } else {
-            Button("编辑") { editAction() }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
-              .disabled(busy || refreshing)
-          }
+          Button("编辑") { editAction() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(busy || refreshing)
           Button("删除") { deleteAction() }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(busy || refreshing)
+        }
+        if source == .flybit {
+          HStack(spacing: 6) {
+            if case .failed = syncStatus {
+              Button("重新登录获取链接") { refetchAction() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busy || refreshing)
+            }
+            if (profile.accountKey ?? "").isEmpty == false {
+              Button("重置订阅链接") { resetAction() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busy || refreshing)
+            }
+            Button("复制链接") { copyLinkAction() }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled((profile.url ?? "").isEmpty)
+          }
         }
       }
     }
@@ -302,14 +361,11 @@ private struct ProfileRow: View {
 
   private var source: ProfileSource { ProfileSource(kind: profile.kind) }
 
-  /// 第二个状态，含义与右侧「已选中」不同：账号类显示账号登录状态，链接订阅显示订阅同步状态；
+  /// 第二个状态，含义与右侧「已选中」不同：链接订阅与账号订阅都显示订阅同步状态；
   /// 本地文件不参与在线同步，不显示。
   @ViewBuilder private var secondStatus: some View {
     switch source {
-    case .flybit:
-      ProfileStatusPill(text: store.hasFlybitSession ? "账号已登录" : "账号未登录",
-                        tint: store.hasFlybitSession ? .green : .orange)
-    case .link:
+    case .flybit, .link:
       ProfileStatusPill(text: syncStatus.text, tint: syncStatus.tint)
     case .localFile:
       EmptyView()
@@ -325,8 +381,17 @@ private struct ProfileRow: View {
   private var sourceDetail: String {
     switch source {
     case .flybit:
-      if let host = profile.url.flatMap({ URL(string: $0)?.host }), !host.isEmpty { return "账号自动获取 · \(host)" }
-      return "账号自动获取，刷新时读取账户最新链接"
+      var detail: String
+      if let key = profile.accountKey, !key.isEmpty {
+        let site = profile.accountSite.flatMap { URL(string: $0)?.host } ?? ""
+        let label = profile.accountName.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+          ?? key.components(separatedBy: "#").last ?? key
+        detail = site.isEmpty ? "账号：\(label)" : "账号：\(site) · \(label)"
+      } else {
+        detail = "账号自动获取 · 尚未绑定账号，重新登录获取链接时绑定"
+      }
+      if case .failed(let reason) = syncStatus { detail += " · 同步失败：\(reason)" }
+      return detail
     case .link:
       var detail = "手动链接导入"
       if let host = profile.url.flatMap({ URL(string: $0)?.host }), !host.isEmpty { detail = "手动链接导入 · \(host)" }
@@ -355,14 +420,26 @@ func nodexUsageDetail(_ profile: NativeStoredProfile) -> String? {
 
 
 /// 「添加订阅」弹窗：链接、Flybit 账号登录、本地文件三种方式集中在这里，导入成功后自动关闭。
+/// initialMode 决定打开时默认停在哪个页签：普通添加入口是「订阅链接」，账号未登录点订阅刷新时是「Flybit 账号登录」。
 struct SubscriptionImportSheet: View {
-  @EnvironmentObject private var store: CoreStore
+  var initialMode: ImportMode = .link
+  var purpose: AccountLinkPurpose = .add
+  var targetProfileId: String? = nil
+  var initialSite: String? = nil
   let onClose: () -> Void
+
+  private var title: String {
+    switch purpose {
+    case .add: return "添加订阅"
+    case .refetch: return "重新获取订阅链接"
+    case .reset: return "重置订阅链接"
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        Text("添加订阅").font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+        Text(title).font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(.primary)
         Spacer()
         Button("关闭") { onClose() }.buttonStyle(.bordered).controlSize(.small)
       }
@@ -370,18 +447,18 @@ struct SubscriptionImportSheet: View {
       .padding(.top, 20)
       .padding(.bottom, 10)
       ScrollView {
-        SubscriptionImportCard(onImported: { _ in onClose() })
+        SubscriptionImportCard(initialMode: initialMode, purpose: purpose, targetProfileId: targetProfileId, initialSite: initialSite, onImported: { _ in onClose() })
           .padding(.horizontal, 22)
           .padding(.bottom, 22)
       }
     }
-    .frame(width: 580, height: 400)
+    .frame(width: 580, height: 500)
     .background(Color(nsColor: .windowBackgroundColor))
   }
 }
 
 
-// MARK: - 编辑订阅（链接来源可改链接；本地文件仅改名称；Flybit 账号不提供编辑）
+// MARK: - 编辑订阅（链接来源与账号来源都可改名称与链接；本地文件仅改名称）
 
 @MainActor
 private final class ProfileEditorModel: ObservableObject {
@@ -422,11 +499,13 @@ private struct ProfileEditorSheet: View {
         Text("订阅名称").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
         TextField("订阅名称", text: $model.name).textFieldStyle(.roundedBorder).disabled(model.busy)
       }
-      if source == .link {
+      if source == .link || source == .flybit {
         VStack(alignment: .leading, spacing: 8) {
           Text("订阅链接").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
           TextField("https://…", text: $model.url).textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).disabled(model.busy)
-          Text("保存后从新链接重新下载，校验成功才替换。")
+          Text(source == .flybit
+               ? "保存后从新链接重新下载，校验成功才替换；账号绑定保持不变。"
+               : "保存后从新链接重新下载，校验成功才替换。")
             .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
         }
       } else {
@@ -441,23 +520,26 @@ private struct ProfileEditorSheet: View {
         Button("取消") { onClose() }.buttonStyle(.bordered).disabled(model.busy)
         Button(model.busy ? "保存中…" : "保存") { save() }
           .buttonStyle(.borderedProminent)
-          .disabled(model.busy || model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (source == .link && model.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+          .disabled(model.busy || model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (source != .localFile && model.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
       }
     }
     .padding(22)
     .frame(width: 560)
     .background(Color(nsColor: .windowBackgroundColor))
+    // 保存/下载校验期间不允许误点关闭或按 Esc 关闭，失败时留在窗口里展示原因。
+    .interactiveDismissDisabled(model.busy)
   }
 
   private func save() {
     guard !model.busy else { return }
     model.busy = true
     model.errorMessage = nil
-    let targetURL = source == .link ? model.url : ""
-    Task {
+    let targetURL = source == .localFile ? "" : model.url
+    Task { @MainActor in
       defer { model.busy = false }
       do {
         _ = try await store.editSubscriptionProfile(id: profile.id, name: model.name, newURL: targetURL)
+        // 成功后由主窗口右上角通知汇总结果，这里只负责关闭窗口，不再在窗口里叠一层提示。
         onClose()
       } catch {
         if let importError = error as? SubscriptionImportError { model.errorMessage = importError.message }

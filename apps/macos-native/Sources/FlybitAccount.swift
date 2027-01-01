@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import LocalAuthentication
 import Security
 import SwiftUI
 import UniformTypeIdentifiers
@@ -20,52 +21,63 @@ enum ImportMode: String, CaseIterable, Identifiable {
   }
 }
 
+/// 账号订阅「登录取订阅链接」的用途：首次添加、重新获取（取账号当前链接替换本地订阅）、
+/// 重置获取（先调服务器重置接口，再取新链接替换本地订阅）。
+enum AccountLinkPurpose {
+  case add
+  case refetch
+  case reset
+}
+
 struct FlybitAccountError: LocalizedError {
   let message: String
   var errorDescription: String? { message }
 }
 
-/// Flybit 登录凭据的钥匙串存取（登录钥匙串的通用密码项，服务名按站点区分）。
+/// Flybit 登录凭据的钥匙串只读访问（登录钥匙串的通用密码项，服务名按站点区分）；应用不写入、不修改系统钥匙串。
 enum FlybitKeychain {
   static func service(for baseUrl: String) -> String {
     "io.github.zzgb.bix.flybit." + (URL(string: baseUrl)?.host ?? baseUrl)
   }
 
-  static func save(baseUrl: String, identifier: String, password: String) {
-    guard !identifier.isEmpty, !password.isEmpty else { return }
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service(for: baseUrl),
-      kSecAttrAccount as String: identifier,
-    ]
-    let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(password.utf8)] as CFDictionary)
-    if update == errSecItemNotFound {
-      var add = query
-      add[kSecValueData as String] = Data(password.utf8)
-      SecItemAdd(add as CFDictionary, nil)
-    }
-  }
-
-  static func load(baseUrl: String) -> [(identifier: String, password: String)] {
+  /// 读取该站点已保存的账号名列表（只读属性、不读取密码，不会触发系统授权弹窗）。
+  static func accounts(baseUrl: String) -> [String] {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service(for: baseUrl),
       kSecReturnAttributes as String: true,
-      kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
     var result: CFTypeRef?
     guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
-    return items.compactMap { item in
-      guard let account = item[kSecAttrAccount as String] as? String,
-            let data = item[kSecValueData as String] as? Data,
-            let password = String(data: data, encoding: .utf8) else { return nil }
-      return (account, password)
-    }
+    return items.compactMap { $0[kSecAttrAccount as String] as? String }
+  }
+
+  enum PasswordResult {
+    case success(String)
+    case notFound
+    case failure
+  }
+
+  /// 读取指定账号的密码；调用前必须先通过系统身份验证（触控 ID / 系统密码）。
+  /// 区分「钥匙串里没有这条记录」与「读取失败/被系统拒绝」，便于给出准确提示。
+  static func password(baseUrl: String, account: String) -> PasswordResult {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrAccount as String: account,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return .notFound }
+    guard status == errSecSuccess, let data = result as? Data, let text = String(data: data, encoding: .utf8) else { return .failure }
+    return .success(text)
   }
 }
 
-/// 原生账号会话的存储键；legacyDismissedKey 记录是否曾用原生登录/登出/过期，防止旧客户端遗留会话在登出后复活。
+/// 历史遗留的会话存储键：账号登录状态不再保存，仅用于启动时清理旧的会话记录与旧键。
 enum FlybitSessionStorage {
   static let sessionKey = "nodex.native.flybit-session.v1"
   static let legacyDismissedKey = "nodex.native.flybit-legacy-dismissed"
@@ -76,21 +88,15 @@ private struct APIHTTPError: Error {
   let message: String
 }
 
-/// 原生账号会话只保存在本机加密存储的独立键里，不写入共享客户端状态，也不内嵌任何网页。
-struct FlybitSession: Codable {
-  var baseUrl: String
-  var accessToken: String
-  var refreshToken: String
-  var expiresAt: String
-  var userJSON: String?
-}
-
-/// 连接页的导入模型：订阅链接导入 / Flybit（FBoard）账号登录、快捷重置订阅并自动重连。
+/// 连接页的导入模型：订阅链接导入 / Flybit（FBoard）账号登录。
+/// 账号登录只用于当场获取订阅链接：令牌只存在内存里，不写入任何存储，关闭弹窗或重启后不保留登录状态。
 @MainActor
 final class FlybitAccountModel: ObservableObject {
   @Published var mode: ImportMode = .link
   @Published var linkURL = ""
   @Published var linkName = ""
+  /// 首次添加账号订阅时的可选名称（留空则用账号站点名）；重新获取/重置获取保留原订阅名称，不使用它。
+  @Published var accountName = ""
   @Published var baseUrl: String
   @Published var identifier = ""
   @Published var password = ""
@@ -99,64 +105,119 @@ final class FlybitAccountModel: ObservableObject {
   @Published private(set) var captchaImageData: Data?
   @Published private(set) var twoFactorChallenge: String?
   @Published var twoFactorCode = ""
-  /// 钥匙串里为当前站点保存过的账号（登录表单可一键填充）。
+  /// 钥匙串里为当前站点保存过的账号（登录表单可用触控 ID 一键填入）。
   @Published private(set) var keychainAccounts: [String] = []
-  @Published private(set) var session: FlybitSession?
-  @Published private(set) var accountSiteName: String?
-  @Published private(set) var accountDisplayName: String?
+  /// 正在等待系统身份验证（触控 ID）或读取钥匙串。
+  @Published private(set) var keychainBusy = false
   @Published private(set) var busy = false
-  @Published private(set) var notice: String?
   @Published private(set) var errorMessage: String?
   @Published var completedProfileName: String?
 
-  private let secureStore = NodexSecureStore()
-  private let sessionKey = FlybitSessionStorage.sessionKey
-  private let sharedStateKey = "nodex.client.v1"
+  let purpose: AccountLinkPurpose
+  /// 重新获取/重置获取的目标订阅 id。
+  private let targetProfileId: String?
   private var captchaChallengeId: String?
-  private var subscriptionURL: String?
+  /// 登录得到的访问令牌与账号绑定：只在本次弹窗的内存中使用，操作结束即清空，不落盘。
+  private var pendingToken: String?
+  private var pendingBase: String?
+  private var pendingBinding: AccountBinding?
 
-  init() {
-    let legacyDismissed = UserDefaults.standard.bool(forKey: FlybitSessionStorage.legacyDismissedKey)
-    let storedSession = Self.loadSession(from: secureStore, key: sessionKey)
-      ?? (legacyDismissed ? nil : Self.adoptLegacySession(from: secureStore, sharedKey: sharedStateKey))
-    session = storedSession
-    if let storedSession {
-      baseUrl = storedSession.baseUrl
-      accountDisplayName = Self.displayName(from: storedSession)
+  init(initialMode: ImportMode = .link, purpose: AccountLinkPurpose = .add, targetProfileId: String? = nil, initialSite: String? = nil) {
+    self.purpose = purpose
+    self.targetProfileId = targetProfileId
+    if let initialSite, !initialSite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      baseUrl = initialSite
     } else {
       // 站点地址自动取自现有订阅声明的 FBoard apiUrl；没有时使用已知的 Flybit 官方站点。
       let declared = CoreStore.shared.profiles.first { $0.apiType == "fboard" && ($0.apiUrl ?? "").isEmpty == false }?.apiUrl
         ?? CoreStore.shared.profiles.first { ($0.apiUrl ?? "").isEmpty == false }?.apiUrl
       baseUrl = declared ?? Self.defaultFlybitBaseUrl
     }
-    // 默认停留在「订阅链接」；只有用户主动切到 Flybit 账号登录时才准备站点验证码或刷新账号信息。
-    mode = .link
+    mode = initialMode
   }
 
-  /// 读取钥匙串里当前站点的账号；只有一个时直接填入表单。
-  func loadKeychainAccounts() {
-    let entries = FlybitKeychain.load(baseUrl: baseUrl)
-    keychainAccounts = entries.map(\.identifier)
-    if identifier.isEmpty, password.isEmpty, entries.count == 1 {
-      identifier = entries[0].identifier
-      password = entries[0].password
+  /// 重新获取/重置获取的说明文字；首次添加不需要。
+  var purposeHint: String? {
+    switch purpose {
+    case .add: return nil
+    case .refetch: return "重新登录获取订阅链接：取账号当前的订阅链接替换本地订阅，保留订阅名称与在列表中的位置。"
+    case .reset: return "重置订阅链接：登录后会先重置账号的订阅链接，再用新链接替换本地订阅。"
     }
   }
 
-  /// 用钥匙串里指定账号填充用户名与密码。
-  func fillFromKeychain(_ account: String) {
-    guard let entry = FlybitKeychain.load(baseUrl: baseUrl).first(where: { $0.identifier == account }) else { return }
-    identifier = entry.identifier
-    password = entry.password
+  /// 读取钥匙串里当前站点已保存的账号名；密码不在这里读取，要等用户通过触控 ID/系统认证后再填入。
+  func loadKeychainAccounts() {
+    let accounts = FlybitKeychain.accounts(baseUrl: baseUrl)
+    if accounts != keychainAccounts { keychainAccounts = accounts }
+  }
+
+  /// 指纹一键输入：先让系统验证身份（触控 ID，必要时回退到系统密码），通过后再从登录钥匙串读取该账号密码并填入账号与密码框。
+  func fillFromKeychainWithBiometrics(_ account: String) {
+    guard !busy, !keychainBusy else { return }
+    keychainBusy = true
+    errorMessage = nil
+    Task {
+      defer { keychainBusy = false }
+      switch await Self.authenticateForKeychain(reason: "验证身份以填入 Flybit 账号密码") {
+      case .cancelled:
+        return
+      case .failed:
+        errorMessage = "未能通过系统身份验证，未填入账号密码"
+        return
+      case .authorized:
+        break
+      }
+      switch FlybitKeychain.password(baseUrl: baseUrl, account: account) {
+      case .success(let saved):
+        identifier = account
+        password = saved
+      case .notFound:
+        errorMessage = "登录钥匙串里没有找到该账号的密码，请手动输入密码"
+        loadKeychainAccounts()
+      case .failure:
+        errorMessage = "读取登录钥匙串失败，请手动输入密码"
+      }
+    }
+  }
+
+  private enum KeychainAuthResult { case authorized, cancelled, failed }
+
+  /// 调起系统自带的身份验证：优先触控 ID；不可用或被锁定时回退到系统密码验证。
+  private static func authenticateForKeychain(reason: String) async -> KeychainAuthResult {
+    let biometric = LAContext()
+    biometric.localizedCancelTitle = "取消"
+    biometric.localizedFallbackTitle = "输入登录密码"
+    var authError: NSError?
+    if biometric.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) {
+      do {
+        _ = try await biometric.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+        return .authorized
+      } catch let error as LAError {
+        if error.code == .userCancel || error.code == .systemCancel || error.code == .appCancel { return .cancelled }
+        // 指纹锁定等其他错误：继续尝试系统密码验证。
+      } catch {
+        return .failed
+      }
+    }
+    let fallback = LAContext()
+    fallback.localizedCancelTitle = "取消"
+    var fallbackError: NSError?
+    guard fallback.canEvaluatePolicy(.deviceOwnerAuthentication, error: &fallbackError) else { return .failed }
+    do {
+      _ = try await fallback.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+      return .authorized
+    } catch let error as LAError {
+      if error.code == .userCancel || error.code == .systemCancel || error.code == .appCancel { return .cancelled }
+      return .failed
+    } catch {
+      return .failed
+    }
   }
 
   /// 用户切到 Flybit 账号登录页时按需准备内容，避免打开导入弹窗就发请求/转圈。
   func prepareWhenSelected() {
     guard !busy else { return }
-    if let session {
-      if accountSiteName == nil { Task { await refreshAccount(silent: true) } }
-      _ = session
-    } else if !baseUrl.isEmpty, captchaChallengeId == nil, captchaImageData == nil {
+    if !baseUrl.isEmpty, captchaChallengeId == nil, captchaImageData == nil {
       Task { await prepareSite(silent: false) }
     }
   }
@@ -178,20 +239,24 @@ final class FlybitAccountModel: ObservableObject {
     }
     busy = true
     errorMessage = nil
-    notice = nil
     Task {
       defer { busy = false }
       do {
         let name = linkName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let knownIds = Set(CoreStore.shared.profiles.map(\.id))
-        let knownURLs = Set(CoreStore.shared.profiles.compactMap { $0.url.map { CoreStore.normalizedSubscriptionURL($0) ?? $0 } })
-        let normalizedTarget = CoreStore.normalizedSubscriptionURL(target) ?? target
-        let existed = knownURLs.contains(normalizedTarget)
-        let profile = try await CoreStore.shared.importSubscription(urlString: target, suggestedName: name.isEmpty ? nil : name, kind: "subscription")
+        let result = try await CoreStore.shared.importSubscription(urlString: target, suggestedName: name.isEmpty ? nil : name, kind: "subscription", nameIsUserChosen: !name.isEmpty)
+        let profile = result.profile
         let started = await CoreStore.shared.applyImportedProfile(profile.id)
         let stamp = Self.timeStamp()
-        let action = (existed || knownIds.contains(profile.id)) ? "已更新" : "已导入"
-        notice = started ? "\(action)并连接：\(profile.name) · \(stamp)" : "\(action)并设为当前：\(profile.name) · \(stamp)（连接未启动，请查看提示）"
+        if result.keptExistingBinding {
+          // 命中账号订阅：不新增、不改来源与账号绑定，只同步配置。
+          CoreStore.shared.flash("此订阅链接已存在于「\(profile.name)」并绑定账号 \(Self.bindingLabel(profile))，无法新增，已同步该订阅")
+        } else if result.created {
+          CoreStore.shared.flash(started ? "已导入订阅「\(profile.name)」并连接" : "已导入订阅「\(profile.name)」并设为当前（连接未启动，请查看提示）")
+        } else if started {
+          CoreStore.shared.flash("已更新订阅「\(profile.name)」并重连 · \(stamp)")
+        } else {
+          CoreStore.shared.flash("已更新订阅「\(profile.name)」 · \(stamp)")
+        }
         completedProfileName = profile.name
         linkURL = ""
         linkName = ""
@@ -212,7 +277,7 @@ final class FlybitAccountModel: ObservableObject {
     busy = true
     if !silent { errorMessage = nil }
     defer { busy = false }
-    if !silent { notice = nil; errorMessage = nil }
+    if !silent { errorMessage = nil }
     do {
       let base = try Self.normalizeBase(baseUrl)
       baseUrl = base
@@ -224,7 +289,6 @@ final class FlybitAccountModel: ObservableObject {
       captchaImageData = Self.decodeDataURL((dictionary["image_data"] as? String) ?? (dictionary["image"] as? String) ?? (dictionary["captcha_image"] as? String) ?? (dictionary["svg"] as? String))
       captchaCode = ""
       captchaRequired = (provider != nil && provider != "none") || captchaImageData != nil || captchaChallengeId != nil
-      if !silent { notice = provider == "none" ? "站点无需图形验证码，可直接登录" : "已加载站点信息" }
     } catch {
       if !silent { errorMessage = "获取验证码失败：\(Self.message(error))" }
     }
@@ -248,7 +312,6 @@ final class FlybitAccountModel: ObservableObject {
     }
     busy = true
     errorMessage = nil
-    notice = nil
     Task {
       defer { busy = false }
       do {
@@ -266,17 +329,14 @@ final class FlybitAccountModel: ObservableObject {
           }
           twoFactorChallenge = token
           twoFactorCode = ""
-          notice = "请输入验证器中的两步验证码"
           return
         }
         try acceptLogin(base: base, result: dictionary)
-        if !password.isEmpty {
-          FlybitKeychain.save(baseUrl: base, identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
-        }
         password = ""
         captchaCode = ""
-        try await finishLogin()
+        await finishLogin()
       } catch {
+        clearPendingAuth()
         errorMessage = Self.message(error)
         // 验证码通常一次性消费，登录失败后自动换一张，避免用户用旧图反复提交。
         if captchaRequired { await reloadCaptchaOnly() }
@@ -310,7 +370,7 @@ final class FlybitAccountModel: ObservableObject {
       errorMessage = "请输入两步验证码"
       return
     }
-    let base = session?.baseUrl ?? (try? Self.normalizeBase(baseUrl)) ?? baseUrl
+    let base = pendingBase ?? baseUrl
     busy = true
     errorMessage = nil
     Task {
@@ -318,16 +378,15 @@ final class FlybitAccountModel: ObservableObject {
       do {
         let result = try await publicRequest(base: base, path: "/api/auth/2fa/login", body: ["challenge_token": challenge, "code": code])
         guard let dictionary = result as? [String: Any] else { throw FlybitAccountError(message: "两步验证响应格式无效") }
+        // 先校验登录响应并保存内存令牌，成功后才清掉两步验证挑战；失败时保留挑战让用户重试。
         try acceptLogin(base: base, result: dictionary)
-        if !password.isEmpty {
-          FlybitKeychain.save(baseUrl: base, identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
-        }
         twoFactorChallenge = nil
         twoFactorCode = ""
         password = ""
         captchaCode = ""
-        try await finishLogin()
+        await finishLogin()
       } catch {
+        clearPendingAuth()
         errorMessage = Self.message(error)
       }
     }
@@ -339,190 +398,98 @@ final class FlybitAccountModel: ObservableObject {
     errorMessage = nil
   }
 
-  /// 登录后一键重置：重新读取账户订阅地址 → 下载最新配置 → 更新/新增为当前配置 → 自动重连。
-  /// 登录后/手动重置共用：读取账户当前订阅链接 → 下载最新配置 → 账号订阅去重接管 → 设为当前并重连。
-  private func performSubscriptionSync() async throws -> (name: String, started: Bool) {
-    guard !CoreStore.shared.autoUpdateRunning else { throw FlybitAccountError(message: "正在后台更新订阅，请稍后重试") }
-    let account = try await authorizedRequest(path: "/api/user/account")
+  // MARK: - 账号登录：只取订阅链接
+
+  /// 登录成功：保存响应中的访问令牌与账号标识（仅内存），随后按用途取订阅链接并更新订阅。
+  private func acceptLogin(base: String, result: [String: Any]) throws {
+    guard let access = result["access_token"] as? String, !access.isEmpty else {
+      throw FlybitAccountError(message: "登录响应缺少访问令牌")
+    }
+    let user = result["user"] as? [String: Any] ?? [:]
+    guard let accountID = Self.accountID(from: user, accessToken: access) else {
+      throw FlybitAccountError(message: "该站点未返回账号标识，无法绑定账号；请改用订阅链接导入")
+    }
+    let typed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    let display = Self.displayName(from: user) ?? (typed.isEmpty ? nil : typed)
+    pendingToken = access
+    pendingBase = base
+    pendingBinding = AccountBinding(key: base + "#" + accountID, name: display, site: base)
+  }
+
+  private func clearPendingAuth() {
+    pendingToken = nil
+    pendingBase = nil
+    pendingBinding = nil
+  }
+
+  private func finishLogin() async {
+    do {
+      let outcome = try await performAccountAction()
+      errorMessage = nil
+      CoreStore.shared.flash(outcome.message)
+      completedProfileName = outcome.name
+    } catch {
+      errorMessage = "登录成功，但\(Self.message(error))"
+    }
+    clearPendingAuth()
+  }
+
+  /// 按用途取订阅链接：先校验绑定（重新获取/重置获取），需要重置时调服务器重置接口，再读账号当前订阅链接并写入订阅。
+  private func performAccountAction() async throws -> (name: String, message: String) {
+    guard let token = pendingToken, let base = pendingBase, let binding = pendingBinding else {
+      throw FlybitAccountError(message: "登录信息已失效，请重新登录")
+    }
+    let store = CoreStore.shared
+    guard !store.autoUpdateRunning else { throw FlybitAccountError(message: "正在后台更新订阅，请稍后重试") }
+    var targetProfile: NativeStoredProfile?
+    if purpose != .add {
+      guard let id = targetProfileId, let target = store.profiles.first(where: { $0.id == id }) else {
+        throw FlybitAccountError(message: "要更新的订阅已不存在")
+      }
+      if let boundKey = target.accountKey, !boundKey.isEmpty, boundKey != binding.key {
+        let boundName = Self.accountLabel(name: target.accountName, key: boundKey)
+        throw FlybitAccountError(message: "无法更新订阅「\(target.name)」：它绑定的是账号「\(boundName)」，当前登录的是账号「\(binding.label)」，已取消操作")
+      }
+      targetProfile = target
+    }
+    if purpose == .reset {
+      // 服务器没有重置接口文档，按面板实际请求：POST /api/user/reset-subscription，空 JSON 请求体，Bearer 访问令牌。
+      _ = try await apiRequest(base: base, path: "/api/user/reset-subscription", method: "POST", body: [:], token: token)
+    }
+    let account = try await apiRequest(base: base, path: "/api/user/account", token: token)
     guard let dictionary = account as? [String: Any] else { throw FlybitAccountError(message: "账户响应格式无效") }
-    applyAccount(dictionary)
     guard let raw = dictionary["subscription_url"] as? String, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw FlybitAccountError(message: "账户没有返回订阅地址，请联系站点确认套餐状态")
     }
     guard let subscription = Self.withClashFormat(raw) else {
       throw FlybitAccountError(message: "账户返回的订阅地址格式无效")
     }
-    let siteName = (dictionary["site_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? accountSiteName
-    let profile = try await CoreStore.shared.importSubscription(urlString: subscription.absoluteString, suggestedName: siteName, kind: "fboard")
-    let started = await CoreStore.shared.applyImportedProfile(profile.id)
-    return (profile.name, started)
-  }
-
-  func syncSubscription() {
-    guard !busy else { return }
-    guard session != nil else {
-      errorMessage = "请先登录 Flybit 账号"
-      return
-    }
-    busy = true
-    errorMessage = nil
-    notice = nil
-    Task {
-      defer { busy = false }
-      do {
-        let result = try await performSubscriptionSync()
-        notice = result.started ? "订阅已重置，正在使用最新配置重连：\(result.name)" : "订阅已重置并设为当前：\(result.name)（连接未启动，请查看提示）"
-        completedProfileName = result.name
-      } catch {
-        errorMessage = Self.message(error)
+    let siteName = (dictionary["site_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    switch purpose {
+    case .add:
+      let typedName = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let suggested = typedName.isEmpty ? siteName : typedName
+      let result = try await store.importSubscription(urlString: subscription.absoluteString, suggestedName: suggested, kind: "fboard", account: binding, nameIsUserChosen: !typedName.isEmpty)
+      let profile = result.profile
+      if result.keptExistingBinding {
+        // 同链接已属于另一个已绑定账号：保留先绑定的账号，不改绑、不新增，只同步了配置；
+        // 若这条订阅正在运行，需要按刚同步的新配置重连，否则内核仍跑旧配置而订阅 revision 已变化。
+        let restarted = await store.reconnectIfRunning(profile.id)
+        let suffix = restarted ? "，并按新配置重连" : ""
+        return (profile.name, "此订阅链接已存在于「\(profile.name)」并绑定账号 \(Self.bindingLabel(profile))，无法新增，已同步该订阅\(suffix)")
       }
+      let started = await store.applyImportedProfile(profile.id)
+      let action = result.created ? "已添加账号订阅" : "已更新账号订阅"
+      let message = started ? "\(action)「\(profile.name)」并已连接" : "\(action)「\(profile.name)」并设为当前（连接未启动，请查看提示）"
+      return (profile.name, message)
+    case .refetch, .reset:
+      guard let targetProfile else { throw FlybitAccountError(message: "要更新的订阅已不存在") }
+      let result = try await store.importSubscription(urlString: subscription.absoluteString, suggestedName: nil, kind: "fboard", activate: false, targetProfileId: targetProfile.id, account: binding)
+      let restarted = await store.reconnectIfRunning(result.profile.id)
+      let action = purpose == .reset ? "已重置订阅链接" : "已重新获取订阅链接"
+      let message = restarted ? "\(action)「\(result.profile.name)」并按新链接重连" : "\(action)「\(result.profile.name)」并更新配置"
+      return (result.profile.name, message)
     }
-  }
-
-  func logout() {
-    guard !busy else { return }
-    try? secureStore.remove(sessionKey)
-    // 记住用户已退出：即便旧客户端共享状态里仍留有 session，也不再接管或用于后台更新。
-    UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-    session = nil
-    accountSiteName = nil
-    accountDisplayName = nil
-    subscriptionURL = nil
-    twoFactorChallenge = nil
-    password = ""
-    CoreStore.shared.refreshFlybitSessionState()
-    notice = "已退出 Flybit 账号（仅清除本机登录状态）"
-    errorMessage = nil
-  }
-
-  // MARK: - 登录请求与账户信息
-
-  private func finishLogin() async throws {
-    mode = .flybit
-    notice = "登录成功，正在自动获取并导入订阅…"
-    do {
-      // 首次登录自动获取订阅链接并添加/更新当前订阅；账号订阅优先接管同链接的链接订阅。
-      let result = try await performSubscriptionSync()
-      notice = result.started ? "登录成功，已自动获取订阅并连接：\(result.name)" : "登录成功，已自动获取并设为当前订阅：\(result.name)（连接未启动，请查看提示）"
-      errorMessage = nil
-      completedProfileName = result.name
-    } catch {
-      notice = "登录成功"
-      errorMessage = "自动获取订阅失败：\(Self.message(error))；可稍后点「重置订阅并重连」重试"
-    }
-  }
-
-  private func refreshAccount(silent: Bool) async {
-    do {
-      let result = try await authorizedRequest(path: "/api/user/account")
-      if let dictionary = result as? [String: Any] {
-        applyAccount(dictionary)
-        if !silent { notice = "账户信息已刷新" }
-      }
-    } catch {
-      if !silent { errorMessage = Self.message(error) }
-    }
-  }
-
-  private func applyAccount(_ dictionary: [String: Any]) {
-    if let site = dictionary["site_name"] as? String, !site.isEmpty { accountSiteName = site }
-    if let url = dictionary["subscription_url"] as? String, !url.isEmpty { subscriptionURL = url }
-    if let session { accountDisplayName = Self.displayName(from: session) }
-  }
-
-  private func acceptLogin(base: String, result: [String: Any]) throws {
-    guard let access = result["access_token"] as? String, !access.isEmpty,
-          let refresh = result["refresh_token"] as? String, !refresh.isEmpty,
-          let expires = result["expires_at"] as? String, !expires.isEmpty else {
-      throw FlybitAccountError(message: "登录响应缺少凭证字段")
-    }
-    var userJSON: String?
-    if let user = result["user"] as? [String: Any], JSONSerialization.isValidJSONObject(user),
-       let data = try? JSONSerialization.data(withJSONObject: user) {
-      userJSON = String(data: data, encoding: .utf8)
-    }
-    let next = FlybitSession(baseUrl: base, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: userJSON)
-    var value: [String: Any] = ["baseUrl": base, "accessToken": access, "refreshToken": refresh, "expiresAt": expires]
-    if let userJSON { value["userJSON"] = userJSON }
-    try secureStore.write(sessionKey, value: value)
-    UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-    session = next
-    accountDisplayName = Self.displayName(from: next)
-    CoreStore.shared.refreshFlybitSessionState()
-  }
-
-  /// 始终优先读取加密存储里的最新会话，避免定时更新等其他路径续签后本对象仍拿旧令牌。
-  private func currentStoredSession() -> FlybitSession? {
-    if let stored = Self.loadSession(from: secureStore, key: sessionKey) {
-      session = stored
-      accountDisplayName = Self.displayName(from: stored)
-      return stored
-    }
-    return session
-  }
-
-  private func authorizedRequest(path: String, method: String? = nil, body: [String: Any]? = nil) async throws -> Any {
-    guard var active = currentStoredSession() else { throw FlybitAccountError(message: "请先登录 Flybit 账号") }
-    if let expires = Self.parseDate(active.expiresAt), expires.timeIntervalSinceNow <= 120 {
-      active = try await refreshSession(active)
-    }
-    do {
-      return try await apiRequest(base: active.baseUrl, path: path, method: method, body: body, token: active.accessToken)
-    } catch let error as APIHTTPError where error.status == 401 {
-      // 401 可能因为别的任务刚续签：存储中的令牌已变则直接用新令牌重试，不重复消耗 refresh token。
-      if let latest = Self.loadSession(from: secureStore, key: sessionKey), latest.accessToken != active.accessToken || latest.refreshToken != active.refreshToken {
-        session = latest
-        return try await apiRequest(base: latest.baseUrl, path: path, method: method, body: body, token: latest.accessToken)
-      }
-      let refreshed = try await refreshSession(active)
-      return try await apiRequest(base: refreshed.baseUrl, path: path, method: method, body: body, token: refreshed.accessToken)
-    }
-  }
-
-  /// 进行中的续签任务：并发调用共享同一个结果，避免两个任务同时携带同一个 refresh token
-  /// 请求续签——部分服务器对“重复使用旧 refresh token”会直接吊销整个会话。
-  private var inFlightRefresh: Task<FlybitSession, Error>?
-
-  private func refreshSession(_ active: FlybitSession) async throws -> FlybitSession {
-    // 另一个任务可能已经完成续签：直接采用存储里的新会话。
-    if let latest = Self.loadSession(from: secureStore, key: sessionKey),
-       latest.accessToken != active.accessToken || latest.refreshToken != active.refreshToken {
-      session = latest
-      accountDisplayName = Self.displayName(from: latest)
-      return latest
-    }
-    if let running = inFlightRefresh { return try await running.value }
-    let running = Task<FlybitSession, Error> { [weak self, active] () -> FlybitSession in
-      guard let self else { throw FlybitAccountError(message: "账户模型已释放") }
-      do {
-        let result = try await self.apiRequest(base: active.baseUrl, path: "/api/auth/refresh", method: "POST", body: ["refresh_token": active.refreshToken], token: nil)
-        guard let dictionary = result as? [String: Any] else { throw FlybitAccountError(message: "续签响应格式无效") }
-        try self.acceptLogin(base: active.baseUrl, result: dictionary)
-        guard let next = self.session else { throw FlybitAccountError(message: "续签未返回有效会话") }
-        return next
-      } catch let error as APIHTTPError where error.status == 401 {
-        // 仅当存储里仍是本次失败的旧 refresh token 时才清除会话；若已被其他任务更新则直接采用。
-        if let latest = Self.loadSession(from: self.secureStore, key: self.sessionKey), latest.refreshToken != active.refreshToken {
-          self.session = latest
-          self.accountDisplayName = Self.displayName(from: latest)
-          return latest
-        }
-        try? self.secureStore.remove(self.sessionKey)
-        UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-        self.session = nil
-        self.accountSiteName = nil
-        self.accountDisplayName = nil
-        CoreStore.shared.refreshFlybitSessionState()
-        let detail = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        CoreStore.shared.flash(detail.isEmpty
-          ? "Flybit 登录已过期（服务端拒绝续签），请重新登录 Flybit 账号"
-          : "Flybit 登录已过期（服务端：\(detail)），请重新登录")
-        throw FlybitAccountError(message: "登录已过期，请重新登录 Flybit 账号")
-      }
-    }
-    inFlightRefresh = running
-    defer { inFlightRefresh = nil }
-    return try await running.value
   }
 
   // MARK: - HTTP 基础
@@ -616,14 +583,6 @@ final class FlybitAccountModel: ObservableObject {
     return formatter.string(from: Date())
   }
 
-  private static func parseDate(_ value: String) -> Date? {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = formatter.date(from: value) { return date }
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: value)
-  }
-
   private static func message(_ error: Error) -> String {
     if let error = error as? FlybitAccountError { return error.message }
     if let error = error as? APIHTTPError { return error.message }
@@ -642,32 +601,48 @@ final class FlybitAccountModel: ObservableObject {
     return Data(base64Encoded: raw)
   }
 
-  private static func displayName(from session: FlybitSession) -> String? {
-    guard let json = session.userJSON, let data = json.data(using: .utf8),
-          let user = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-    for key in ["username", "name", "email", "nickname"] {
-      if let value = user[key] as? String, !value.isEmpty { return value }
+  /// 账号唯一标识（不可修改）：优先取登录响应 user.id（或 user_id / uid）；响应里没有时退回到访问令牌载荷里的 user_id / sub。
+  private static func accountID(from user: [String: Any], accessToken: String) -> String? {
+    for key in ["id", "user_id", "uid"] {
+      if let value = user[key] {
+        if let text = value as? String, !text.isEmpty { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+      }
+    }
+    let parts = accessToken.split(separator: ".")
+    if parts.count >= 2, let data = base64URLDecode(String(parts[1])),
+       let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+      for key in ["user_id", "sub"] {
+        if let value = payload[key] {
+          if let text = value as? String, !text.isEmpty { return text }
+          if let number = value as? NSNumber { return number.stringValue }
+        }
+      }
     }
     return nil
   }
 
-  private static func loadSession(from store: NodexSecureStore, key: String) -> FlybitSession? {
-    guard let value = try? store.read(key) as? [String: Any],
-          let base = value["baseUrl"] as? String, let access = value["accessToken"] as? String, !access.isEmpty,
-          let refresh = value["refreshToken"] as? String, let expires = value["expiresAt"] as? String else { return nil }
-    return FlybitSession(baseUrl: base, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: value["userJSON"] as? String)
+  private static func base64URLDecode(_ raw: String) -> Data? {
+    var text = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while text.count % 4 != 0 { text += "=" }
+    return Data(base64Encoded: text)
   }
 
-  /// 兼容旧客户端已有的 FBoard 登录态（只读取并另存到原生键，不修改共享状态）。
-  private static func adoptLegacySession(from store: NodexSecureStore, sharedKey: String) -> FlybitSession? {
-    guard let raw = try? store.read(sharedKey) as? [String: Any],
-          let legacy = raw["session"] as? [String: Any],
-          let base = legacy["baseUrl"] as? String, let access = legacy["accessToken"] as? String, !access.isEmpty,
-          let refresh = legacy["refreshToken"] as? String, let expires = legacy["expiresAt"] as? String,
-          let user = legacy["user"] as? [String: Any], JSONSerialization.isValidJSONObject(user),
-          let data = try? JSONSerialization.data(withJSONObject: user) else { return nil }
-    let json = String(data: data, encoding: .utf8)
-    return FlybitSession(baseUrl: base, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: json)
+  /// 账号显示名（用户名/邮箱/昵称），仅用于展示。
+  private static func displayName(from user: [String: Any]) -> String? {
+    for key in ["username", "name", "email", "nickname"] {
+      if let value = user[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return value }
+    }
+    return nil
+  }
+
+  private static func accountLabel(name: String?, key: String) -> String {
+    if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return name }
+    return key.components(separatedBy: "#").last ?? key
+  }
+
+  private static func bindingLabel(_ profile: NativeStoredProfile) -> String {
+    accountLabel(name: profile.accountName, key: profile.accountKey ?? "")
   }
 }
 
@@ -703,25 +678,36 @@ private struct ImportModeCapsule: View {
 
 // MARK: - 连接页导入卡片
 
+private enum LoginField: Hashable {
+  case identifier
+  case password
+}
+
 struct SubscriptionImportCard: View {
   @EnvironmentObject private var store: CoreStore
-  @StateObject private var model = FlybitAccountModel()
+  @StateObject private var model: FlybitAccountModel
+  @FocusState private var focusedLoginField: LoginField?
   var onImported: ((String) -> Void)?
+
+  init(initialMode: ImportMode = .link, purpose: AccountLinkPurpose = .add, targetProfileId: String? = nil, initialSite: String? = nil, onImported: ((String) -> Void)? = nil) {
+    _model = StateObject(wrappedValue: FlybitAccountModel(initialMode: initialMode, purpose: purpose, targetProfileId: targetProfileId, initialSite: initialSite))
+    self.onImported = onImported
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
         NodexSectionTitle("导入与连接")
         Spacer()
-        ImportModeCapsule(selected: model.mode, enabled: !model.busy) { next in
+        ImportModeCapsule(selected: model.mode, enabled: !model.busy && !model.keychainBusy) { next in
           if model.mode != next { model.mode = next }
         }
       }
+      if let hint = model.purposeHint, model.mode == .flybit {
+        Text(hint).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+      }
       if let error = model.errorMessage {
         NodexNotice(symbol: "exclamationmark.triangle.fill", text: error, tint: .orange)
-      }
-      if let notice = model.notice {
-        NodexNotice(symbol: "checkmark.circle.fill", text: notice, tint: .green)
       }
       switch model.mode {
       case .link: linkForm
@@ -735,6 +721,10 @@ struct SubscriptionImportCard: View {
     }
     .onChange(of: model.mode) { _, newMode in
       if newMode == .flybit { model.prepareWhenSelected() }
+    }
+    .onAppear {
+      // 直接以 Flybit 账号登录页打开时也要准备验证码/站点信息。
+      if model.mode == .flybit { model.prepareWhenSelected() }
     }
   }
 
@@ -774,17 +764,6 @@ struct SubscriptionImportCard: View {
     }
   }
 
-  /// 已登录副标题：始终以“已登录”开头，站点名与账号名只作为附加信息显示。
-  private func accountSubtitle(_ session: FlybitSession) -> String {
-    var parts = ["已登录"]
-    if let site = model.accountSiteName?.trimmingCharacters(in: .whitespacesAndNewlines), !site.isEmpty { parts.append(site) }
-    if let name = model.accountDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { parts.append(name) }
-    if parts.count == 1 {
-      if let host = URL(string: session.baseUrl)?.host, !host.isEmpty { parts.append(host) }
-    }
-    return parts.joined(separator: " · ")
-  }
-
   private var linkForm: some View {
     VStack(alignment: .leading, spacing: 10) {
       TextField("订阅链接（http/https）", text: $model.linkURL)
@@ -806,37 +785,18 @@ struct SubscriptionImportCard: View {
   }
 
   @ViewBuilder private var flybitForm: some View {
-    if let session = model.session {
+    if model.twoFactorChallenge != nil {
       VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 12) {
-          Image(systemName: "person.crop.circle.fill").font(.system(size: 26)).foregroundStyle(Color.accentColor)
-          VStack(alignment: .leading, spacing: 2) {
-            // 标题固定为“Flybit 账号”，不随账户返回的 site_name 改变而丢掉“账号”二字。
-            Text("Flybit 账号").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
-            Text(accountSubtitle(session))
-              .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1).truncationMode(.middle)
-          }
-          Spacer()
-        }
         HStack(spacing: 10) {
-          Button(model.busy ? "正在重置…" : "重置订阅并重连") { model.syncSubscription() }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.busy)
-          Button("退出登录") { model.logout() }
-            .buttonStyle(.bordered)
-            .disabled(model.busy)
-          if model.busy { ProgressView().controlSize(.small) }
-          Spacer()
+          Image(systemName: "key.horizontal.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+          Text("两步验证").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
         }
-        Text("来源：Flybit 账号，优先级高于订阅链接")
-          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
-      }
-    } else if model.twoFactorChallenge != nil {
-      VStack(alignment: .leading, spacing: 10) {
-        Text("两步验证").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-        TextField("验证器中的 6 位验证码", text: $model.twoFactorCode)
-          .textFieldStyle(.roundedBorder)
-          .disabled(model.busy)
+        VStack(alignment: .leading, spacing: 5) {
+          fieldLabel("验证码")
+          TextField("验证器中的 6 位验证码", text: $model.twoFactorCode)
+            .textFieldStyle(.roundedBorder)
+            .disabled(model.busy)
+        }
         HStack(spacing: 10) {
           Button("验证并登录") { model.submitTwoFactor() }
             .buttonStyle(.borderedProminent)
@@ -847,59 +807,113 @@ struct SubscriptionImportCard: View {
         }
       }
     } else {
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 8) {
-          Image(systemName: "building.2.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-          Text("选择需要登录的机场").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
-          Text("Flybit").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 10).padding(.vertical, 3)
-            .background(Color.accentColor.opacity(0.13), in: Capsule())
+          Image(systemName: "person.crop.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accentColor)
+          Text("Flybit 账号").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+          Text(URL(string: model.baseUrl)?.host ?? "flybit").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.66))
+            .lineLimit(1)
           if model.busy && model.captchaImageData == nil { ProgressView().controlSize(.small) }
+          Spacer(minLength: 0)
         }
-        HStack(spacing: 10) {
-          TextField("用户名或邮箱", text: $model.identifier)
-            .textFieldStyle(.roundedBorder)
-          SecureField("密码", text: $model.password)
-            .textFieldStyle(.roundedBorder)
-        }
-        .disabled(model.busy)
-        if model.captchaRequired {
-          HStack(alignment: .center, spacing: 10) {
-            if let data = model.captchaImageData, let image = NSImage(data: data) {
-              Image(nsImage: image).resizable().scaledToFit().frame(height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            TextField("图形验证码", text: $model.captchaCode)
+        if model.purpose == .add {
+          VStack(alignment: .leading, spacing: 5) {
+            fieldLabel("订阅名称（可选）")
+            TextField("留空使用站点名，之后可在订阅里修改", text: $model.accountName)
               .textFieldStyle(.roundedBorder)
-              .disabled(model.busy)
+              .disabled(model.busy || model.keychainBusy)
+            Text("名称只用于在订阅列表中显示，不会改变 Flybit 账号。")
+              .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
           }
         }
-        Text("来源：Flybit 账号，登录后自动获取并导入")
-          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+        HStack(alignment: .top, spacing: 10) {
+          VStack(alignment: .leading, spacing: 5) {
+            fieldLabel("用户名或邮箱")
+            TextField("输入 Flybit 登录账号", text: $model.identifier)
+              .textFieldStyle(.roundedBorder)
+              .textContentType(.username)
+              .focused($focusedLoginField, equals: .identifier)
+          }
+          VStack(alignment: .leading, spacing: 5) {
+            fieldLabel("密码")
+            SecureField("输入登录密码", text: $model.password)
+              .textFieldStyle(.roundedBorder)
+              .textContentType(.password)
+              .focused($focusedLoginField, equals: .password)
+          }
+        }
+        .disabled(model.busy || model.keychainBusy)
+        // 点击账号或密码输入框时，像网页自动填充那样在下方弹出钥匙串建议；只读取系统钥匙串，不写入。
+        if focusedLoginField != nil, !model.keychainAccounts.isEmpty {
+          HStack(spacing: 8) {
+            Image(systemName: "touchid").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accentColor)
+            Text(model.keychainAccounts.count == 1 ? "钥匙串一键填入" : "钥匙串账号")
+              .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
+            ForEach(model.keychainAccounts, id: \.self) { account in
+              Button {
+                model.fillFromKeychainWithBiometrics(account)
+              } label: {
+                Text(account)
+              }
+              .buttonStyle(.bordered).controlSize(.small)
+              .disabled(model.busy || model.keychainBusy)
+            }
+            if model.keychainBusy { ProgressView().controlSize(.mini) }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 8).padding(.vertical, 6)
+          .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.045)))
+        }
+        if model.captchaRequired {
+          VStack(alignment: .leading, spacing: 5) {
+            fieldLabel("图形验证码")
+            HStack(alignment: .center, spacing: 10) {
+              if let data = model.captchaImageData, let image = NSImage(data: data) {
+                Image(nsImage: image).resizable().scaledToFit().frame(height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
+              }
+              TextField("输入图片中的验证码", text: $model.captchaCode)
+                .textFieldStyle(.roundedBorder)
+                .disabled(model.busy)
+            }
+          }
+        }
+        Text(loginFootnote)
+          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 10) {
-          Button(model.busy ? "正在登录…" : "登录 Flybit 账号") { model.login() }
+          Button(model.busy ? "正在登录…" : loginButtonTitle) { model.login() }
             .buttonStyle(.borderedProminent)
-            .disabled(model.busy || model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.password.isEmpty)
+            .disabled(model.busy || model.keychainBusy || model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.password.isEmpty)
           Button(model.captchaRequired ? "换一张" : "获取验证码") { model.loadCaptcha() }
             .buttonStyle(.bordered)
             .disabled(model.busy || model.baseUrl.isEmpty)
           if model.busy { ProgressView().controlSize(.small) }
           Spacer()
         }
-        if model.keychainAccounts.count > 1 {
-          HStack(spacing: 8) {
-            Text("钥匙串账号").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
-            ForEach(model.keychainAccounts, id: \.self) { account in
-              Button(account) { model.fillFromKeychain(account) }
-                .buttonStyle(.bordered).controlSize(.small)
-                .disabled(model.busy)
-            }
-            Spacer(minLength: 0)
-          }
-        }
-        Text("登录后自动导入并设为当前订阅。")
-          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
       }
       .onAppear { model.loadKeychainAccounts() }
+      .onChange(of: focusedLoginField) { _, field in
+        if field != nil { model.loadKeychainAccounts() }
+      }
+    }
+  }
+
+  private func fieldLabel(_ text: String) -> some View {
+    Text(text).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
+  }
+
+  private var loginButtonTitle: String {
+    switch model.purpose {
+    case .add: return "登录 Flybit 账号"
+    case .refetch: return "登录并获取订阅链接"
+    case .reset: return "登录并重置订阅链接"
+    }
+  }
+
+  private var loginFootnote: String {
+    switch model.purpose {
+    case .add: return "登录只用于获取订阅链接：不会保存登录状态，之后刷新与自动更新直接按订阅里保存的链接同步。"
+    case .refetch: return "登录只用于取账号当前订阅链接：不会保存登录状态。"
+    case .reset: return "登录只用于重置并获取订阅链接：不会保存登录状态。"
     }
   }
 }

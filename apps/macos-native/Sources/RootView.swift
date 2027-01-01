@@ -44,7 +44,6 @@ final class AppNavigation: ObservableObject {
 /// 系统红绿灯直接浮在左侧毛玻璃上方，顶部不放任何品牌名称。
 struct RootView: View {
   @StateObject private var navigation = AppNavigation()
-  @EnvironmentObject private var store: CoreStore
 
   var body: some View {
     HStack(spacing: 0) {
@@ -71,27 +70,10 @@ struct RootView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .ignoresSafeArea(.container, edges: [.top, .bottom])
-    .onChange(of: store.focusedConnectionToken) { _, _ in
-      // 菜单里点了某条连接：先切回首页，连接区出现后自行定位高亮。
+    .onReceive(CoreStore.shared.$focusedConnectionToken.dropFirst()) { _ in
+      // 菜单里点了某条连接：先切回首页，连接区出现后自行定位高亮。只订阅该 token，不让整页随每秒快照重绘。
       navigation.page = .home
     }
-    .overlay(alignment: .top) {
-      if let toast = store.toast {
-        NodexNotice(
-          symbol: store.toastIsSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-          text: toast,
-          tint: store.toastIsSticky ? .orange : .green,
-          onDismiss: { store.dismissToast() }
-        )
-        .frame(maxWidth: 520)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: Color.black.opacity(0.22), radius: 14, x: 0, y: 5)
-        .padding(.top, 16)
-        .padding(.horizontal, 24)
-        .transition(.move(edge: .top).combined(with: .opacity))
-      }
-    }
-    .animation(.easeInOut(duration: 0.2), value: store.toast)
     .onReceive(NotificationCenter.default.publisher(for: .nodexOpenRules)) { _ in
       navigation.page = .rules
     }
@@ -124,7 +106,6 @@ struct VisualEffectView: NSViewRepresentable {
 
 private struct SidebarView: View {
   @EnvironmentObject private var navigation: AppNavigation
-  @EnvironmentObject private var store: CoreStore
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -156,7 +137,7 @@ private struct SidebarView: View {
 
       Spacer(minLength: 12)
 
-      sidebarFooter
+      SidebarFooterView()
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     .background(
@@ -164,26 +145,43 @@ private struct SidebarView: View {
         .ignoresSafeArea(.container, edges: [.top, .bottom])
     )
   }
+}
 
-  private var sidebarFooter: some View {
+/// 侧栏左下角状态区：独立观察 CoreStore，只重绘底栏，不带着导航列表和整页每秒重绘。
+private struct SidebarFooterView: View {
+  @EnvironmentObject private var store: CoreStore
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Rectangle().fill(NodexTheme.sidebarDivider).frame(height: 1)
-      HStack(spacing: 9) {
-        Circle().fill(statusColor).frame(width: 8, height: 8)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(store.statusText)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.primary)
-          Text(store.airportName)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.primary.opacity(0.76))
-            .lineLimit(1)
-            .truncationMode(.middle)
-        }
-        Spacer(minLength: 0)
+      HStack(alignment: .top, spacing: 10) {
+        // 左栏：主标题为「内核」，副标题显示统一状态灯文字（已连接/节点异常/未连接/处理中…）。
+        statusBlock(title: "内核", subtitle: store.connectionLightText, color: store.connectionLightColor)
+        Rectangle().fill(NodexTheme.sidebarDivider).frame(width: 1, height: 30).opacity(0.7)
+        // 右栏：主标题为当前订阅名，副标题为原有连接状态（均动态变化）。
+        statusBlock(title: store.airportName, subtitle: store.statusText, color: statusColor)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
       .padding(.horizontal, 18)
       .padding(.bottom, 18)
+    }
+  }
+
+  private func statusBlock(title: String, subtitle: String, color: Color) -> some View {
+    HStack(alignment: .top, spacing: 7) {
+      Circle().fill(color).frame(width: 8, height: 8).padding(.top, 4)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+        Text(subtitle)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(.primary.opacity(0.76))
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+      Spacer(minLength: 0)
     }
   }
 
@@ -195,6 +193,7 @@ private struct SidebarView: View {
     default: return .secondary
     }
   }
+
 }
 
 private struct SidebarRow: View {
@@ -232,10 +231,15 @@ private struct SidebarRow: View {
 @MainActor
 enum NodexAppearance {
   static func apply(_ mode: String) {
+    NSApp.appearance = nsAppearance(for: mode)
+  }
+
+  /// 外观模式对应的系统外观：跟随系统返回 nil（继承系统），浅色/深色返回固定外观。
+  static func nsAppearance(for mode: String) -> NSAppearance? {
     switch mode {
-    case "light": NSApp.appearance = NSAppearance(named: .aqua)
-    case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-    default: NSApp.appearance = nil
+    case "light": return NSAppearance(named: .aqua)
+    case "dark": return NSAppearance(named: .darkAqua)
+    default: return nil
     }
   }
 }
@@ -298,30 +302,21 @@ extension EnvironmentValues {
 
 struct PageScaffold<Content: View>: View {
   let title: String
-  var subtitle: String? = nil
   @ViewBuilder let content: () -> Content
 
-  init(title: String, subtitle: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+  init(title: String, @ViewBuilder content: @escaping () -> Content) {
     self.title = title
-    self.subtitle = subtitle
     self.content = content
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 5) {
-        Text(title)
-          .font(.system(size: 26, weight: .bold, design: .rounded))
-          .foregroundStyle(.primary)
-        if let subtitle {
-          Text(subtitle)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(.primary.opacity(0.74))
-        }
-      }
-      .padding(.horizontal, NodexTheme.pagePadding)
-      .padding(.top, 34)
-      .padding(.bottom, 16)
+      Text(title)
+        .font(.system(size: 26, weight: .bold, design: .rounded))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, NodexTheme.pagePadding)
+        .padding(.top, 34)
+        .padding(.bottom, 16)
 
       ScrollViewReader { proxy in
         ScrollView {

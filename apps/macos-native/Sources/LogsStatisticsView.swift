@@ -6,12 +6,12 @@ struct LogsStatisticsView: View {
     PageScaffold(title: "日志与统计") {
       VStack(alignment: .leading, spacing: 16) {
         MajorSectionHeader(symbol: "chart.bar.fill", title: "流量统计")
-        StatisticsContent()
+        StatisticsContent(store: CoreStore.shared)
       }
       Divider().opacity(0.5).padding(.vertical, 4)
       VStack(alignment: .leading, spacing: 16) {
         MajorSectionHeader(symbol: "doc.text.fill", title: "运行日志")
-        LogsContent()
+        LogsContent(store: CoreStore.shared)
       }
     }
   }

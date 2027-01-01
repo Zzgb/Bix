@@ -43,7 +43,9 @@ struct NodesView: View {
       }
     }
     .task(id: "\(store.activeProfileId ?? "")-\(store.isRunning)") {
-      if !store.isRunning { store.ensureOfflinePreview() }
+      guard !store.isRunning else { return }
+      await Task.yield()
+      store.ensureOfflinePreview()
     }
     .sheet(isPresented: $model.showingChains) {
       ProxyChainsManagerView(onClose: { model.showingChains = false })

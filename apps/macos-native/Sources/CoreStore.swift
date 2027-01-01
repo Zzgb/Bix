@@ -6,6 +6,15 @@ import ServiceManagement
 import UserNotifications
 import SwiftUI
 
+/// 连接状态指示灯：normal 绿灯（一切正常；运行中的直连模式也视为正常）、
+/// warning 橙灯（内核已连接但所选节点无法连通/超时）、error 红灯（内核或节点未连接）、busy 橙灯（处理中）。
+enum CoreConnectionLight {
+  case normal
+  case warning
+  case error
+  case busy
+}
+
 /// 单条订阅最近一次在线同步失败的原因与发生时间；同步成功后记录被清除。
 struct ProfileSyncFailure: Codable, Equatable {
   var message: String
@@ -28,7 +37,7 @@ final class CoreStore: ObservableObject {
   @Published private(set) var startupRequiresApproval = false
   @Published private(set) var busy = false
   @Published private(set) var toast: String?
-  @Published private(set) var toastIsSticky = false
+  @Published private(set) var toastIsError = false
   @Published private(set) var problem: String?
   @Published private(set) var lastObservedAt: Date?
   @Published private(set) var connections: [NativeConnectionRecord] = []
@@ -64,8 +73,8 @@ final class CoreStore: ObservableObject {
   /// 从菜单跳转到首页时要定位高亮的连接；token 每次自增以便重复触发。
   @Published private(set) var focusedConnectionId: String?
   @Published private(set) var focusedConnectionToken = 0
-  /// 本机是否保有 Flybit 账号会话（订阅卡片「账号登录状态」以此为准）。
-  @Published private(set) var hasFlybitSession = false
+  /// 系统通知授权状态（供设置页显示与重新授权入口）：authorized / provisional / denied / notDetermined / unknown。
+  @Published private(set) var notificationPermissionStatus = "unknown"
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -76,8 +85,8 @@ final class CoreStore: ObservableObject {
   @Published private(set) var rulesError: String?
   /// 本机保存的停用规则序号：profileId → Set<index>。只由规则页实时切换或内核实际状态更新。
   @Published private(set) var disabledRulesByProfile: [String: Set<Int>] = [:]
-  /// 原生本地自定义规则（配置规则分页），按 profileId 保存。
-  @Published private(set) var customRulesByProfile: [String: [NativeCustomRule]] = [:]
+  /// 用户自定义规则：全局保存在用户目录的加密记录里，不隶属于任何订阅，删除或更换订阅都不丢失。
+  @Published private(set) var customRules: [NativeCustomRule] = []
   /// 菜单「添加规则…」带入的上下文；RulesView 消费后打开预填编辑器。
   @Published private(set) var ruleDraftRequest: RuleDraftContext?
   /// 活跃连接快捷规则的「编辑已有规则」请求：域名已被现有自定义规则覆盖时，直接进编辑而不是新建。
@@ -104,7 +113,9 @@ final class CoreStore: ObservableObject {
   private var lastForegroundBundleId: String?
   private var configRulesKey: String?
   private let disabledRulesKey = "nodex.native.disabled-rules.v1"
+  /// 旧版按订阅保存的自定义规则（仅用于一次性迁移）。
   private let customRulesKey = "nodex.native.custom-rules.v1"
+  private let customRulesUserKey = "nodex.native.custom-rules.user.v1"
   /// 未连接时的离线节点预览（由原生 Swift 解析已保存配置得到，仅用于展示与预选）。
   @Published private(set) var offlinePreview: OfflinePreview?
   /// 离线预选：profileId → (策略组名 → 节点名)。连接时作为 core.start 的 selections 下发。
@@ -120,6 +131,8 @@ final class CoreStore: ObservableObject {
   @Published private(set) var autoUpdateSummary: String?
   /// 订阅同步失败记录（按配置 id）：用于订阅卡片显示「同步是否正常」，同步成功后清除。
   @Published private(set) var profileSyncFailures: [String: ProfileSyncFailure] = [:]
+  /// 已删除订阅的历史名称（id → 名称）：删除订阅只移除配置与链接，历史流量统计仍保留并可按名称查看。
+  @Published private(set) var archivedProfiles: [String: String] = [:]
   /// 原生进程实时物理内存与自动内存保护状态。
   @Published private(set) var nativeFootprintBytes: UInt64?
   @Published private(set) var memoryGuardEnabled = true
@@ -138,6 +151,14 @@ final class CoreStore: ObservableObject {
   @Published private(set) var latencyBatchTotal = 0
   private let nodeTestSettingsKey = "nodex.native.node-test.v1"
   private let nodeLatencyCacheKey = "nodex.native.node-latency.v1"
+  /// 自动节点健康探测：连接状态下按设置间隔（最低 1 分钟）对当前所选节点测速一次，供状态灯与延迟徽标使用。
+  @Published private(set) var autoNodeProbeIntervalMinutes = 1
+  private var autoNodeProbeRunning = false
+  private var lastAutoNodeProbeKey = ""
+  private var lastAutoNodeProbeAt = Date.distantPast
+  private let autoNodeProbeIntervalKey = "nodex.native.node-probe.intervalMinutes"
+  static let autoNodeProbeIntervalOptions = [1, 2, 5, 10, 15, 30, 60]
+  private var autoNodeProbeInterval: TimeInterval { TimeInterval(autoNodeProbeIntervalMinutes * 60) }
   private var memoryGuardTask: Task<Void, Never>?
   private let memoryGuardEnabledKey = "nodex.native.memory-guard.enabled"
   private let memorySoftLimitBytes: UInt64 = 180 * 1024 * 1024
@@ -161,6 +182,7 @@ final class CoreStore: ObservableObject {
   private let autoUpdateLastByProfileKey = "nodex.native.auto-update.lastByProfile.v1"
   private let autoUpdateLastRunKey = "nodex.native.auto-update.lastRun.v1"
   private let profileSyncFailuresKey = "nodex.native.profile-sync-failures.v1"
+  private let archivedProfilesKey = "nodex.native.archived-profiles.v1"
   private var autoUpdateLastByProfile: [String: Double] = [:]
   private var trafficFetchedAt: Date?
   private var trafficProfileId: String?
@@ -184,8 +206,13 @@ final class CoreStore: ObservableObject {
       connectionSortDescending = UserDefaults.standard.bool(forKey: connectionSortDescendingKey)
     }
     loadAutoUpdateSettings()
+    loadAutoNodeProbeSettings()
     loadProfileSyncFailures()
-    refreshFlybitSessionState()
+    loadArchivedProfiles()
+    // 账号登录状态不再保存：清理历史遗留的会话记录与旧键，旧令牌不继续留在本机。
+    try? store.remove(FlybitSessionStorage.sessionKey)
+    scrubLegacySessionFromClientState()
+    UserDefaults.standard.removeObject(forKey: FlybitSessionStorage.legacyDismissedKey)
     if UserDefaults.standard.object(forKey: memoryGuardEnabledKey) != nil {
       memoryGuardEnabled = UserDefaults.standard.bool(forKey: memoryGuardEnabledKey)
     }
@@ -299,15 +326,11 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  /// 重新读取本机是否保有 Flybit 账号会话；登录、登出、续签失效后都要刷新，避免卡片显示过期状态。
-  func refreshFlybitSessionState() {
-    hasFlybitSession = loadAccountSession() != nil
-  }
-
   private func pollLoop() async {
     while !Task.isCancelled {
       await refreshSnapshot()
       await refreshTodayTrafficIfNeeded()
+      maybeAutoProbeSelectedNode()
       // 命中通知检查搭车主轮询：按用户设定的最小间隔限频，不加独立任务。
       if isRunning, hasNotifyRules, Date() >= nextRuleNotifyCheck {
         nextRuleNotifyCheck = Date().addingTimeInterval(TimeInterval(currentMinNotifyInterval()))
@@ -354,8 +377,8 @@ final class CoreStore: ObservableObject {
   func setMenuPanelOpen(_ open: Bool) {
     if isMenuPanelOpen != open {
       isMenuPanelOpen = open
-      // 打开面板立即刷新一次快照，避免开关/状态显示陈旧值。
-      if open { Task { await refreshSnapshot() } }
+      // 打开面板立即刷新一次快照，避免开关/状态显示陈旧值；关闭时清掉菜单活跃连接采样，下次打开重新采集。
+      if open { Task { await refreshSnapshot() } } else { clearMenuConnections() }
     }
   }
 
@@ -401,6 +424,13 @@ final class CoreStore: ObservableObject {
   }
 
   // MARK: - 本地配置
+
+  /// 旧版本曾把 Flybit 账号会话写在共享客户端状态的 session 字段里；现在不再保存登录状态，启动时一并清除。
+  private func scrubLegacySessionFromClientState() {
+    guard var raw = try? store.read(clientStateKey) as? [String: Any], raw["session"] != nil else { return }
+    raw.removeValue(forKey: "session")
+    try? store.write(clientStateKey, value: raw)
+  }
 
   private func loadProfiles() {
     do {
@@ -493,6 +523,88 @@ final class CoreStore: ObservableObject {
     }
   }
 
+  /// mihomo 内核是否处于「连接」状态：内核正在运行，并且已打开系统代理或 TUN 模式之一接管流量；
+  /// 内核停止、切换中，或运行中但系统代理与 TUN 都未开启时都算未连接。
+  var kernelConnected: Bool {
+    guard isRunning, !busy, !isChanging else { return false }
+    return (snapshot?.systemProxy ?? false) || (snapshot?.tun ?? false)
+  }
+
+  var kernelStatusText: String {
+    if busy || isChanging { return "处理中…" }
+    if state == "error" { return "启动失败" }
+    return kernelConnected ? "已连接" : "未连接"
+  }
+
+  /// 统一状态灯：菜单面板左上角与主窗口左下角「内核」灯共用同一套判断与颜色。
+  /// - 处理中/切换中：橙灯
+  /// - 启动失败或已停止代理：红灯（用户更正：停止连接时也亮红灯）
+  /// - 运行中且出站模式为直连：绿灯
+  /// - 运行中但系统代理与 TUN 都未开启（内核未接管流量）：红灯
+  /// - 内核已连接：找不到所选节点为红灯；所选节点测速失败/超时为橙灯；正常为绿灯
+  var connectionLight: CoreConnectionLight {
+    if busy || isChanging { return .busy }
+    if state == "error" { return .error }
+    if !isRunning { return .error }
+    if mode == "direct" { return .normal }
+    guard kernelConnected else { return .error }
+    guard let node = selectedStatusNodeName else { return .error }
+    if Self.directLikeNodeNames.contains(node.uppercased()) { return .normal }
+    if nodeIsUnreachable(node) { return .warning }
+    return .normal
+  }
+
+  var connectionLightColor: Color {
+    switch connectionLight {
+    case .normal: return .green
+    case .warning: return .orange
+    case .error: return .red
+    case .busy: return .orange
+    }
+  }
+
+  var connectionLightText: String {
+    switch connectionLight {
+    case .normal: return "已连接"
+    case .warning: return "节点异常"
+    case .error: return "未连接"
+    case .busy: return "处理中…"
+    }
+  }
+
+  /// 直连/拒绝类内置出口，不需要真实节点连通性判断。
+  private static let directLikeNodeNames: Set<String> = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]
+
+  /// 当前决定流量出口的主策略组：全局模式看 GLOBAL，其余模式看默认策略组。
+  private var statusPrimaryGroup: NativeProxyGroup? {
+    if mode == "global", let global = groups.first(where: { $0.name == "GLOBAL" }) { return global }
+    return defaultGroup
+  }
+
+  /// 从主策略组跟随当前选择（可能经过多层策略组）解析到最终节点名；没有有效选择时返回 nil。
+  private var selectedStatusNodeName: String? {
+    guard let group = statusPrimaryGroup else { return nil }
+    var current = group.displayedNow.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !current.isEmpty, current != "—" else { return nil }
+    var seen = Set<String>()
+    for _ in 0..<12 {
+      if seen.contains(current) { return nil }
+      seen.insert(current)
+      guard let nested = groups.first(where: { $0.name == current }) else { return current }
+      let next = nested.displayedNow.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !next.isEmpty, next != "—", next != current else { return nil }
+      current = next
+    }
+    return nil
+  }
+
+  /// 节点是否无法连通：内核快照标记测速失败，或本机最近一次测速结果为失败/超时。
+  private func nodeIsUnreachable(_ name: String) -> Bool {
+    if let node = snapshot?.nodes?.first(where: { $0.name == name }), node.delayStatus == "failed" { return true }
+    if case .failed = latencyState(for: name) { return true }
+    return false
+  }
+
   var powerTitle: String { isRunning || state == "starting" ? "停止" : "启动" }
 
   var powerEnabled: Bool {
@@ -561,12 +673,6 @@ final class CoreStore: ObservableObject {
     return parts.isEmpty ? "—" : parts.joined(separator: " · ")
   }
 
-  /// 菜单与设置统一使用宿主 phys_footprint（客户端 + 内核合计），避免 RSS 与 phys_footprint 两套口径不一致。
-  var memoryFootprintText: String {
-    if let footprint = nativeFootprintBytes { return nodexBytes(Int64(footprint)) }
-    return "—"
-  }
-
   var memoryRuntimeText: String {
     guard isRunning, let snapshot else { return "—" }
     let memory = nativeFootprintBytes.map { nodexBytes(Int64($0)) } ?? nodexBytes(snapshot.memory)
@@ -622,7 +728,7 @@ final class CoreStore: ObservableObject {
     do {
       let switchingRunning = switching && (isRunning || isChanging)
       let hotRule = ruleHotOnly && switchingRunning && isRunning && !isChanging
-      let ruleConfig = NativeCustomRuleConfig.applying(customRules: customRulesByProfile[profile.id] ?? [], to: profile.config)
+      let ruleConfig = NativeCustomRuleConfig.applying(customRules: customRules, to: profile.config)
       let chainCompiled = NativeProxyChainCompiler.compile(
         chains: proxyChainsByProfile[profile.id] ?? [], ownerProfileId: profile.id,
         profiles: profiles, chainsByProfile: proxyChainsByProfile, config: ruleConfig
@@ -840,8 +946,12 @@ final class CoreStore: ObservableObject {
 
   // MARK: - 订阅导入、刷新与自动连接（纯原生实现，不改共享代码）
 
-  /// 下载订阅链接并导入为新配置，或更新 URL 相同的已有配置；写回旧客户端共用的持久化记录后重新加载。
-  func importSubscription(urlString: String, suggestedName: String?, kind: String, activate: Bool = true, editProfileId: String? = nil) async throws -> NativeStoredProfile {
+  /// 下载订阅链接并导入为新配置，或更新已有配置；写回旧客户端共用的持久化记录后重新加载。
+  /// - editProfileId：手动编辑那一条（可改名称与链接，来源与账号绑定不变）。
+  /// - targetProfileId：定向更新那一条（刷新、自动更新、重新获取、重置获取），来源与账号绑定不变。
+  /// - account：账号登录导入时的绑定信息（站点 + 账号 id）。同一账号已绑定过订阅则更新它；否则按链接匹配，
+  ///   命中别的账号的账号订阅时保留原绑定、只同步配置；都没命中则新增。手动导入链接命中账号订阅时同样保留其来源与绑定。
+  func importSubscription(urlString: String, suggestedName: String?, kind: String, activate: Bool = true, editProfileId: String? = nil, targetProfileId: String? = nil, account: AccountBinding? = nil, nameIsUserChosen: Bool = false) async throws -> SubscriptionImportResult {
     let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else {
@@ -888,21 +998,32 @@ final class CoreStore: ObservableObject {
     let normalizedCanonical = Self.normalizedSubscriptionURL(canonical) ?? canonical
     let normalizedResolved = Self.normalizedSubscriptionURL(resolvedURL) ?? resolvedURL
     var profilesRaw = raw["profiles"] as? [[String: Any]] ?? []
-    let editingIndex: Int?
+    // 同一订阅忽略 format 参数/重定向最终地址差异（两端都归一化互比）。
+    let matchesSubscriptionURL: ([String: Any]) -> Bool = { item in
+      guard let itemURL = item["url"] as? String else { return false }
+      if itemURL == canonical || itemURL == trimmed || itemURL == resolvedURL { return true }
+      let normalizedItemURL = Self.normalizedSubscriptionURL(itemURL) ?? itemURL
+      if normalizedItemURL == normalizedCanonical || normalizedItemURL == normalizedResolved { return true }
+      if let storedResolved = item["nativeResolvedUrl"] as? String {
+        let normalizedStored = Self.normalizedSubscriptionURL(storedResolved) ?? storedResolved
+        if normalizedStored == normalizedCanonical || normalizedStored == normalizedResolved { return true }
+      }
+      return false
+    }
+    let indexOfProfile: (String) -> Int? = { id in profilesRaw.firstIndex { ($0["id"] as? String) == id } }
+    let kindOf: (Int) -> String = { profilesRaw[$0]["kind"] as? String ?? "subscription" }
+    let accountKeyOf: (Int) -> String? = { profilesRaw[$0]["accountKey"] as? String }
+
+    var existingIndex: Int?
+    // 命中已有账号订阅：只同步配置，保留它原来的来源与账号绑定。
+    var keepsExistingBinding = false
     if let editProfileId {
-      guard let index = profilesRaw.firstIndex(where: { ($0["id"] as? String) == editProfileId }) else {
+      // 手动编辑：只改这一条（账号订阅同样可改名称与链接，来源与账号绑定不变）。
+      guard let index = indexOfProfile(editProfileId) else {
         throw SubscriptionImportError(message: "要编辑的订阅已不存在", isSyncFailure: false)
       }
-      guard (profilesRaw[index]["kind"] as? String) != "fboard" else {
-        throw SubscriptionImportError(message: "Flybit 账号订阅链接由账号自动获取，不能手动修改", isSyncFailure: false)
-      }
-      editingIndex = index
-    } else {
-      editingIndex = nil
-    }
-    // 编辑已有订阅时同时检查新链接是否已被其他订阅使用，避免悄悄合并或产生重复。
-    if let editingIndex {
-      for (index, item) in profilesRaw.enumerated() where index != editingIndex {
+      // 编辑时检查新链接是否已被其他订阅使用，避免悄悄合并或产生重复。
+      for (other, item) in profilesRaw.enumerated() where other != index {
         let candidates = [item["url"] as? String, item["nativeResolvedUrl"] as? String].compactMap { $0 }
         for candidate in candidates {
           let normalized = Self.normalizedSubscriptionURL(candidate) ?? candidate
@@ -912,20 +1033,32 @@ final class CoreStore: ObservableObject {
           }
         }
       }
-    }
-    let existingIndex = editingIndex ?? profilesRaw.firstIndex { item in
-      guard let itemURL = item["url"] as? String else { return false }
-      if itemURL == canonical || itemURL == trimmed || itemURL == resolvedURL { return true }
-      // 同一订阅忽略 format 参数/重定向最终地址差异（两端都归一化互比）：链接导入与账号同步互相识别，优先复用已有账号订阅（fboard）。
-      let normalizedItemURL = Self.normalizedSubscriptionURL(itemURL) ?? itemURL
-      if normalizedItemURL == normalizedCanonical || normalizedItemURL == normalizedResolved { return true }
-      if let storedResolved = item["nativeResolvedUrl"] as? String {
-        let normalizedStored = Self.normalizedSubscriptionURL(storedResolved) ?? storedResolved
-        if normalizedStored == normalizedCanonical || normalizedStored == normalizedResolved { return true }
+      existingIndex = index
+    } else if let targetProfileId {
+      // 定向更新（刷新、自动更新、重新获取、重置获取）：只更新这一条，来源与账号绑定不变。
+      guard let index = indexOfProfile(targetProfileId) else {
+        throw SubscriptionImportError(message: "要更新的订阅已不存在", isSyncFailure: false)
       }
-      // Flybit 账号同步：即使账户更换了订阅链接，也复用已有 fboard 账号订阅而不是新建。
-      if kind == "fboard", (item["kind"] as? String) == "fboard" { return true }
-      return false
+      if let account, let bound = accountKeyOf(index), bound != account.key {
+        let boundName = (profilesRaw[index]["accountName"] as? String) ?? bound
+        let profileName = (profilesRaw[index]["name"] as? String) ?? "该订阅"
+        throw SubscriptionImportError(message: "无法更新订阅「\(profileName)」：它绑定的是账号「\(boundName)」，当前登录的是账号「\(account.label)」，已取消操作", isSyncFailure: false)
+      }
+      existingIndex = index
+    } else if kind == "fboard", let account {
+      // 账号登录导入：同一账号已绑定过订阅 → 更新那一条（即使链接变了）；
+      // 否则按链接匹配：命中别的账号的账号订阅 → 保留原绑定、只同步配置；命中链接订阅 → 转为账号订阅并绑定；都没命中 → 新增。
+      if let boundIndex = profilesRaw.firstIndex(where: { ($0["accountKey"] as? String) == account.key }) {
+        existingIndex = boundIndex
+      } else if let urlIndex = profilesRaw.firstIndex(where: matchesSubscriptionURL) {
+        existingIndex = urlIndex
+        if kindOf(urlIndex) == "fboard", accountKeyOf(urlIndex) != nil { keepsExistingBinding = true }
+      }
+    } else {
+      // 手动导入订阅链接：按添加顺序命中第一条同链接订阅；命中账号订阅时保留它的来源与绑定，只同步配置。
+      let urlIndex = profilesRaw.firstIndex(where: matchesSubscriptionURL)
+      existingIndex = urlIndex
+      if let urlIndex, kindOf(urlIndex) == "fboard" { keepsExistingBinding = true }
     }
 
     let targetId: String
@@ -933,20 +1066,22 @@ final class CoreStore: ObservableObject {
       var item = profilesRaw[index]
       targetId = (item["id"] as? String) ?? "profile-\(UUID().uuidString.lowercased())"
       item["id"] = targetId
-      if kind == "fboard" {
-        // 账号订阅接管：更新链接、类型与账户站点信息，后续刷新直接按账号链接覆盖同一份配置。
-        item["url"] = canonical
-        item["kind"] = "fboard"
-      }
       if editProfileId != nil {
-        // 手动编辑链接：保持同一订阅 id，更新名称（若有改动）与链接。
+        // 手动编辑：保持同一订阅 id，更新名称（若有改动）与链接；来源与账号绑定不变。
         let oldName = (item["name"] as? String) ?? ""
         if let newName = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines), !newName.isEmpty {
           let limited = String(newName.prefix(80))
           if limited != oldName { item["name"] = limited; item["nameEdited"] = true }
         }
         item["url"] = canonical
-        item["kind"] = "subscription"
+      } else if !keepsExistingBinding {
+        item["url"] = canonical
+        item["kind"] = kind
+        if let account {
+          item["accountKey"] = account.key
+          item["accountName"] = account.name
+          item["accountSite"] = account.site
+        }
       }
       item["nativeResolvedUrl"] = resolvedURL
       item["config"] = text
@@ -954,10 +1089,13 @@ final class CoreStore: ObservableObject {
       item["updatedAt"] = now
       item.removeValue(forKey: "error")
       Self.applyMetadata(metadata, to: &item)
-      if let suggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty,
-         (item["nameEdited"] as? Bool) != true {
-        // FBoard 账户同步时使用账户声明的站点名（用户手动重命名过则保留）；普通链接已有名称保持不动。
-        if kind == "fboard" || (item["name"] as? String)?.isEmpty != false { item["name"] = suggested }
+      if editProfileId == nil, targetProfileId == nil, !keepsExistingBinding,
+         let suggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty,
+         (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+        // 已有名称一律保留（无论来自用户手动填写、自动命名还是链接订阅）；只有原本没有名称时才使用建议名称。
+        // 想改名请走编辑弹窗（editProfileId 分支）。
+        item["name"] = String(suggested.prefix(80))
+        if nameIsUserChosen { item["nameEdited"] = true }
       }
       profilesRaw[index] = item
     } else {
@@ -965,12 +1103,21 @@ final class CoreStore: ObservableObject {
       let fallbackName = URL(string: canonical)?.host ?? "订阅"
       let name = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         ? suggestedName!.trimmingCharacters(in: .whitespacesAndNewlines)
-        : (kind == "fboard" ? (metadata.name ?? fallbackName) : (metadata.name ?? fallbackName))
+        : (metadata.name ?? fallbackName)
       var item: [String: Any] = [
         "id": targetId, "name": name, "kind": kind, "url": canonical,
         "config": text, "revision": revision, "createdAt": now, "updatedAt": now,
         "nativeResolvedUrl": resolvedURL,
       ]
+      if let account {
+        item["accountKey"] = account.key
+        item["accountName"] = account.name
+        item["accountSite"] = account.site
+      }
+      if nameIsUserChosen, let suggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines), !suggested.isEmpty {
+        item["name"] = String(suggested.prefix(80))
+        item["nameEdited"] = true
+      }
       Self.applyMetadata(metadata, to: &item)
       profilesRaw.append(item)
     }
@@ -986,7 +1133,7 @@ final class CoreStore: ObservableObject {
       raw["pendingCandidates"] = pending
     }
     if var selections = raw["profileSelections"] as? [String: Any] {
-      if kind == "fboard" { selections.removeValue(forKey: targetId); raw["profileSelections"] = selections }
+      if kind == "fboard", account != nil, !keepsExistingBinding { selections.removeValue(forKey: targetId); raw["profileSelections"] = selections }
     }
     do {
       try store.write(clientStateKey, value: raw)
@@ -1005,7 +1152,7 @@ final class CoreStore: ObservableObject {
       throw SubscriptionImportError(message: "订阅已保存但无法重新读取", isSyncFailure: false)
     }
     clearProfileSyncFailure(targetId)
-    return imported
+    return SubscriptionImportResult(profile: imported, created: existingIndex == nil, keptExistingBinding: keepsExistingBinding)
   }
 
   /// 导入本地 YAML 配置为新配置并设为当前（不自动连接）。
@@ -1066,19 +1213,6 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  func renameProfile(_ id: String, newName: String) {
-    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else {
-      flash("配置名称不能为空")
-      return
-    }
-    if let updated = renameProfileInStorage(id: id, newName: name) {
-      flash("已重命名为：\(updated.name)")
-    } else {
-      flash("重命名失败：无法写入本地配置")
-    }
-  }
-
   /// 删除本机保存的配置；若它正在运行则先停止内核，再移除并回退到剩余的第一份配置。
   func deleteProfile(_ id: String) {
     guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再删除配置"); return }
@@ -1089,6 +1223,11 @@ final class CoreStore: ObservableObject {
         await stopCore()
       }
       do {
+        // 删除订阅只移除本地配置/链接；历史流量统计、用户级自定义规则等用户数据保留。
+        if archivedProfiles[id] == nil {
+          archivedProfiles[id] = target.name
+          persistArchivedProfiles()
+        }
         guard var raw = try store.read(clientStateKey) as? [String: Any] else { return }
         var profilesRaw = raw["profiles"] as? [[String: Any]] ?? []
         profilesRaw.removeAll { ($0["id"] as? String) == id }
@@ -1103,8 +1242,6 @@ final class CoreStore: ObservableObject {
         persistOfflineSelections()
         disabledRulesByProfile.removeValue(forKey: id)
         persistDisabledRules()
-        customRulesByProfile.removeValue(forKey: id)
-        persistCustomRules()
         proxyChainsByProfile.removeValue(forKey: id)
         persistProxyChains()
         if nodeLatenciesByProfile.removeValue(forKey: id) != nil { persistNodeLatencies() }
@@ -1122,51 +1259,42 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  /// 刷新已有订阅：重新下载其订阅链接并更新配置；Flybit 账号订阅先取账户当前链接；正在使用则重连，否则只更新保存内容。
-  func refreshProfile(_ id: String) {
-    guard refreshingProfileId == nil, let profile = profiles.first(where: { $0.id == id }) else { return }
-    let kind = profile.kind ?? "subscription"
-    guard kind == "fboard" || (profile.url ?? "").isEmpty == false else {
+  /// 刷新已有订阅：重新下载它保存的订阅链接并更新配置（账号订阅同样直接按链接同步，不再请求账号接口）；正在使用则重连，否则只更新保存内容。
+  func refreshProfile(_ id: String) async {
+    guard let profile = profiles.first(where: { $0.id == id }) else { return }
+    guard refreshingProfileId == nil else { flash("正在刷新其他订阅，请稍后再试"); return }
+    guard (profile.url ?? "").isEmpty == false else {
       flash("这是本地配置，没有可在线刷新的订阅链接")
       return
     }
     guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再手动刷新"); return }
     guard !busy else { flash("正在处理其他操作，请稍后再刷新订阅"); return }
     refreshingProfileId = id
-    Task {
-      defer { refreshingProfileId = nil }
-      do {
-        var urlToFetch = profile.url ?? ""
-        var suggestedName = profile.name
-        if kind == "fboard" {
-          let account = try await fetchAccountSubscriptionURL()
-          urlToFetch = account.url
-          if let site = account.siteName, !site.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { suggestedName = site }
-        }
-        // 刷新永远不改当前选择；只有该配置此刻仍在运行中，才在完成后用新配置重连。
-        let updated = try await importSubscription(urlString: urlToFetch, suggestedName: suggestedName, kind: kind, activate: false)
-        let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
-        if stillRunningThis {
-          let restarted = await applyImportedProfile(updated.id)
-          flash(restarted ? "订阅已更新并已重连：\(updated.name)" : "订阅已更新，但重连未成功；请查看错误提示")
-        } else {
-          flash("订阅已更新：\(updated.name)")
-        }
-      } catch {
-        recordSyncFailureIfNeeded(id, error: error)
-        flash("刷新订阅失败：\(error.localizedDescription)")
+    defer { refreshingProfileId = nil }
+    do {
+      // 网络等待期间订阅可能已被删除：直接取消，避免以新 UUID 把它复活。
+      guard profiles.contains(where: { $0.id == id }) else { flash("该订阅已被删除，已取消刷新"); return }
+      // 刷新永远不改当前选择；只有该配置此刻仍在运行中，才在完成后用新配置重连。
+      let result = try await importSubscription(urlString: profile.url ?? "", suggestedName: nil, kind: profile.kind ?? "subscription", activate: false, targetProfileId: id)
+      let updated = result.profile
+      let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
+      if stillRunningThis {
+        let restarted = await applyImportedProfile(updated.id)
+        flash(restarted ? "已刷新订阅「\(updated.name)」并重连" : "已刷新订阅「\(updated.name)」，但重连未成功；请查看错误提示")
+      } else {
+        flash("已刷新订阅「\(updated.name)」")
       }
+    } catch {
+      recordSyncFailureIfNeeded(id, error: error)
+      flash("刷新订阅「\(profile.name)」失败：\(error.localizedDescription)")
     }
   }
 
-  /// 编辑订阅：链接类可改名称与链接（重新下载成功才替换，失败保持旧配置）；本地文件只改名称；Flybit 账号禁止修改链接。
+  /// 编辑订阅：链接类与账号类都可改名称与链接（重新下载成功才替换，失败保持旧配置；账号订阅保留账号绑定）；本地文件只改名称。
   @discardableResult
   func editSubscriptionProfile(id: String, name: String, newURL: String) async throws -> NativeStoredProfile {
     guard let existing = profiles.first(where: { $0.id == id }) else {
       throw SubscriptionImportError(message: "要编辑的订阅已不存在")
-    }
-    guard ProfileSource(kind: existing.kind) != .flybit else {
-      throw SubscriptionImportError(message: "Flybit 账号订阅链接由账号自动获取，只能复制，不能手动修改")
     }
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty else { throw SubscriptionImportError(message: "订阅名称不能为空") }
@@ -1185,15 +1313,17 @@ final class CoreStore: ObservableObject {
     guard let url = URL(string: trimmedURL), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil, url.user == nil, url.password == nil else {
       throw SubscriptionImportError(message: "请输入有效的 http/https 订阅链接")
     }
-    let oldNormalized = Self.normalizedSubscriptionURL(existing.url ?? "") ?? (existing.url ?? "")
+    // 只把文本完全一致的链接视为未修改；format 参数等归一化差异也算用户改了链接，必须保存并重新下载，
+    // 否则例如把账号订阅链接里的 format 参数去掉后再保存会被静默丢弃。
+    let oldURL = (existing.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let newNormalized = Self.normalizedSubscriptionURL(trimmedURL) ?? trimmedURL
-    if oldNormalized == newNormalized {
-      // 仅改名称（或链接规范化后未变）：不需要重新下载。
+    if oldURL == trimmedURL {
+      // 仅改名称：不需要重新下载。
       if trimmedName == existing.name { return existing }
       guard let updated = renameProfileInStorage(id: id, newName: trimmedName, markEdited: true) else {
         throw SubscriptionImportError(message: "保存订阅名称失败")
       }
-      flash("订阅已更新：\(updated.name)")
+      flash("已保存订阅「\(updated.name)」")
       return updated
     }
     guard !autoUpdateRunning else { throw SubscriptionImportError(message: "正在更新订阅，请稍后再编辑") }
@@ -1209,10 +1339,18 @@ final class CoreStore: ObservableObject {
     refreshingProfileId = id
     let updated: NativeStoredProfile
     do {
-      updated = try await importSubscription(urlString: trimmedURL, suggestedName: trimmedName, kind: "subscription", activate: false, editProfileId: id)
+      updated = try await importSubscription(urlString: trimmedURL, suggestedName: trimmedName, kind: existing.kind ?? "subscription", activate: false, editProfileId: id).profile
     } catch {
       busy = false
       refreshingProfileId = nil
+      // 已绑定账号的订阅允许先保存新链接，即使当下下载失败：旧配置保留，卡片标记同步失败，
+      // 之后可直接重新获取或用账号重置订阅链接。参数/链接冲突类错误仍照常拒绝。
+      let isValidationError = (error as? SubscriptionImportError)?.isSyncFailure == false
+      if source == .flybit, !isValidationError,
+         let saved = saveAccountSubscriptionLink(id: id, name: trimmedName, newURL: trimmedURL, reason: describe(error)) {
+        flash("已保存订阅「\(saved.name)」的新链接，但下载失败：\(describe(error))；可稍后重新获取订阅链接")
+        return saved
+      }
       recordSyncFailureIfNeeded(id, error: error)
       throw error
     }
@@ -1222,11 +1360,34 @@ final class CoreStore: ObservableObject {
     let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
     if stillRunningThis {
       let restarted = await applyImportedProfile(updated.id)
-      flash(restarted ? "订阅已更新并重连：\(updated.name)" : "订阅已更新，但重连未成功；请查看错误提示")
+      flash(restarted ? "已保存订阅「\(updated.name)」并重连" : "已保存订阅「\(updated.name)」，但重连未成功；请查看错误提示")
     } else {
-      flash("订阅已更新：\(updated.name)")
+      flash("已保存订阅「\(updated.name)」")
     }
     return updated
+  }
+
+  /// 已绑定账号的订阅编辑链接时下载失败：仍保存新链接与名称（旧配置、绑定、位置保留），并记录同步失败原因。
+  @discardableResult
+  private func saveAccountSubscriptionLink(id: String, name: String, newURL: String, reason: String) -> NativeStoredProfile? {
+    do {
+      guard var raw = try store.read(clientStateKey) as? [String: Any],
+            var profilesRaw = raw["profiles"] as? [[String: Any]],
+            let index = profilesRaw.firstIndex(where: { ($0["id"] as? String) == id }) else { return nil }
+      var item = profilesRaw[index]
+      item["url"] = newURL
+      item.removeValue(forKey: "nativeResolvedUrl")
+      let oldName = (item["name"] as? String) ?? ""
+      if !name.isEmpty, name != oldName { item["name"] = String(name.prefix(80)); item["nameEdited"] = true }
+      profilesRaw[index] = item
+      raw["profiles"] = profilesRaw
+      try store.write(clientStateKey, value: raw)
+      loadProfiles()
+      recordProfileSyncFailure(id, message: reason)
+      return profiles.first(where: { $0.id == id })
+    } catch {
+      return nil
+    }
   }
 
   /// 将刚导入/刷新的配置设为当前配置并重新连接；返回值以真实启动结果为准，busy/启动失败返回 false。
@@ -1251,7 +1412,13 @@ final class CoreStore: ObservableObject {
     return formatter.string(from: Date())
   }
 
-  private struct ImportedMetadata {
+    /// 订阅内容被替换后，若它正是当前正在运行的配置则用新配置重连；否则不动当前连接。返回是否重连成功。
+  func reconnectIfRunning(_ id: String) async -> Bool {
+    guard isRunning, snapshot?.profileId == id, activeProfileId == id, profiles.contains(where: { $0.id == id }) else { return false }
+    return await applyImportedProfile(id)
+  }
+
+private struct ImportedMetadata {
     var name: String?
     var upload: Int64?
     var download: Int64?
@@ -1343,8 +1510,6 @@ final class CoreStore: ObservableObject {
 
   // MARK: - 连接、日志、统计（原版页面数据）
 
-  /// 读取完整连接明细。仅在「连接」页可见时按秒调用，主轮询仍保持 omitConnections 的轻量快照。
-  /// 分页拉取活跃连接：内核只序列化当前页（20 条），首页只渲染这一页，避免完整连接列表每秒重绘与 JSON 编解码峰值。
   /// 菜单栏活跃连接列表：先按累计流量取前 100 条候选，再用相邻两次采样（至少间隔 0.3 秒）的累计字节差估算每条连接的实时速率；
   /// 只列出仍在活动表里的连接（已断开的不显示），按上传+下载的实时速率之和从高到低取前 limit 条，速率相同时按累计总流量排；
   /// 当前空闲（速率 0）的连接仍然保留，只是排在后面。menuActiveConnectionsCount 与首页的活跃连接数同源（内核活动表总数）。
@@ -1390,11 +1555,20 @@ final class CoreStore: ObservableObject {
           return a.trafficTotal > b.trafficTotal
         }
         .prefix(max(1, limit))
-      menuConnections = ranked.map(\.row)
-      menuConnectionRates = Dictionary(uniqueKeysWithValues: ranked.map { ($0.row.id, $0.rate) })
+      let newRows = ranked.map(\.row)
+      let newRates = Dictionary(uniqueKeysWithValues: ranked.map { ($0.row.id, $0.rate) })
+      // 每秒轮询只在展示内容真的变化时才写 @Published，避免无流量时也整面板重算。
+      let rowsChanged = menuConnections.count != newRows.count || zip(menuConnections, newRows).contains { old, new in
+        old.id != new.id || old.destination != new.destination || old.destinationHost != new.destinationHost
+          || old.upload != new.upload || old.download != new.download
+      }
+      if rowsChanged { menuConnections = newRows }
+      if menuConnectionRates != newRates { menuConnectionRates = newRates }
       menuConnectionSamples = samples
-      menuActiveConnectionsCount = decoded.active ?? rows.count
-      menuConnectionsReady = rows.isEmpty || hadPreviousSamples
+      let newActiveCount = decoded.active ?? rows.count
+      if menuActiveConnectionsCount != newActiveCount { menuActiveConnectionsCount = newActiveCount }
+      let newReady = rows.isEmpty || hadPreviousSamples
+      if menuConnectionsReady != newReady { menuConnectionsReady = newReady }
     } catch {
       // 菜单列表读取失败不影响主流程，下次轮询重试。
     }
@@ -1421,6 +1595,7 @@ final class CoreStore: ObservableObject {
     return id
   }
 
+  /// 分页拉取活跃连接：内核只序列化当前页，首页只渲染这一页，避免完整连接列表每秒重绘与 JSON 编解码峰值。
   func refreshConnections(page: Int? = nil) async {
     if let page { connectionsPage = max(0, page) }
     let requestedPage = connectionsPage
@@ -1555,23 +1730,21 @@ final class CoreStore: ObservableObject {
     }
   }
 
-  /// 读取日汇总与目标域名排行；allProfiles 为 true 时传入全部订阅 ID 由内核聚合。
+  /// 读取日汇总与目标域名排行；allProfiles 为 true 时聚合所有仍保有历史记录的订阅（含已删除订阅）。
   func refreshStatistics(days: Int, page: Int = 1, profileId: String? = nil, allProfiles: Bool = false) async {
-    let targets: [NativeStoredProfile]
-    if allProfiles {
-      targets = profiles
-    } else {
-      let targetId = profileId ?? activeProfile?.id
-      if let profile = profiles.first(where: { $0.id == targetId }) ?? activeProfile { targets = [profile] } else { targets = [] }
-    }
-    guard !targets.isEmpty else {
-      statistics = nil
-      statisticsError = allProfiles ? "尚未导入任何订阅" : "尚未选择订阅"
-      return
+    var payload: [String: Any] = ["days": days, "page": page]
+    if !allProfiles {
+      guard let target = profileId ?? activeProfile?.id else {
+        statistics = nil
+        statisticsError = "尚未选择订阅"
+        return
+      }
+      // 已删除订阅的记录仍保留在本地统计库里，按历史 id 直接查询。
+      payload["profileIds"] = [target]
     }
     do {
-      let ids = targets.map(\.id)
-      let raw = try await vpn.traffic("traffic.get", ["profileIds": ids, "days": days, "page": page])
+      // 全部订阅：不传 profileIds，由内核聚合本地全部历史记录（含已删除订阅）。
+      let raw = try await vpn.traffic("traffic.get", payload)
       guard let dictionary = raw as? [String: Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: dictionary)
       let decoded = try JSONDecoder().decode(NativeTrafficResult.self, from: data)
@@ -1772,52 +1945,93 @@ final class CoreStore: ObservableObject {
   }
 
   private func loadCustomRules() {
-    if let decoded = loadSecureValue([String: [NativeCustomRule]].self, secureKey: "secure." + customRulesKey, legacyDefaultKey: customRulesKey) {
-      customRulesByProfile = decoded
+    // 新格式：用户级全局自定义规则（独立于任何订阅）。
+    if let decoded = loadSecureValue([NativeCustomRule].self, secureKey: "secure." + customRulesUserKey, legacyDefaultKey: customRulesUserKey) {
+      customRules = decoded
+      return
     }
-    // 只读接管旧客户端保存的自定义规则（原生键中尚无该订阅记录时）。
-    var changed = false
-    for profile in profiles where customRulesByProfile[profile.id] == nil {
-      if let legacy = profile.routingRules, !legacy.isEmpty {
-        customRulesByProfile[profile.id] = legacy
-        changed = true
+    // 一次性迁移旧版按订阅保存的规则：优先当前订阅；没有则按现有订阅顺序合并去重。
+    if let legacy = loadSecureValue([String: [NativeCustomRule]].self, secureKey: "secure." + customRulesKey, legacyDefaultKey: customRulesKey), !legacy.isEmpty {
+      var chosen: [NativeCustomRule] = []
+      if let activeId = storedActiveProfileId, let rules = legacy[activeId], !rules.isEmpty {
+        chosen = rules
+      } else {
+        var seen = Set<String>()
+        for profile in profiles {
+          for rule in legacy[profile.id] ?? [] where seen.insert(rule.id).inserted { chosen.append(rule) }
+        }
+        if chosen.isEmpty {
+          for key in legacy.keys.sorted() {
+            for rule in legacy[key] ?? [] where seen.insert(rule.id).inserted { chosen.append(rule) }
+          }
+        }
+      }
+      if !chosen.isEmpty {
+        customRules = chosen
+        persistCustomRules()
+        resetAllDisabledRuleIndicesAfterGlobalRulesMigration()
+        return
       }
     }
-    if changed { persistCustomRules() }
+    // 更早的旧客户端把自定义规则放在各订阅记录里；首次升级时接管第一组非空规则。
+    for profile in profiles {
+      if let legacy = profile.routingRules, !legacy.isEmpty {
+        customRules = legacy
+        persistCustomRules()
+        resetAllDisabledRuleIndicesAfterGlobalRulesMigration()
+        return
+      }
+    }
+  }
+
+  /// 自定义规则从按订阅迁移为全局后，所有订阅的最终规则序号都可能变化：清空全部停用序号，避免错位停用。
+  private func resetAllDisabledRuleIndicesAfterGlobalRulesMigration() {
+    guard !disabledRulesByProfile.isEmpty else { return }
+    disabledRulesByProfile = [:]
+    persistDisabledRules()
   }
 
   private func persistCustomRules() {
-    saveSecureValue(customRulesByProfile, secureKey: "secure." + customRulesKey, legacyDefaultKey: customRulesKey)
+    saveSecureValue(customRules, secureKey: "secure." + customRulesUserKey, legacyDefaultKey: customRulesUserKey)
   }
 
-  var activeCustomRules: [NativeCustomRule] {
-    guard let id = activeProfileId else { return [] }
-    return customRulesByProfile[id] ?? []
-  }
+  /// 兼容旧调用方：自定义规则现在全部是用户级全局规则，不再按订阅区分。
+  var activeCustomRules: [NativeCustomRule] { customRules }
+
+  private var effectiveRulesCache: [NativeConfigRule] = []
+  private var effectiveRulesCacheKey = ""
 
   /// 最终生效规则 = 启用的本地自定义规则（按顺序在前）+ 订阅配置规则。
+  /// 按自定义规则代数与当前配置规则缓存，避免规则页每次绘制都重新拼装全部规则（订阅规则多时很耗时）。
   var effectiveRules: [NativeConfigRule] {
-    NativeCustomRuleConfig.effectiveRules(customRules: activeCustomRules, configRules: configRules)
+    let key = "\(customRulesGeneration)|\(configRulesKey ?? "-")|\(configRules.count)|\(customRules.count)"
+    if key != effectiveRulesCacheKey {
+      effectiveRulesCache = NativeCustomRuleConfig.effectiveRules(customRules: customRules, configRules: configRules)
+      effectiveRulesCacheKey = key
+    }
+    return effectiveRulesCache
   }
 
   private func commitCustomRules(_ next: [NativeCustomRule], message: String) {
-    guard let profileId = activeProfileId else { return }
-    customRulesByProfile[profileId] = next
+    customRules = next
     // 规则集变化会触发内核重建规则实例（计数器归零、序号偏移），命中基线随之失效。
     customRulesGeneration += 1
     persistCustomRules()
-    // 规则数量/顺序改变后旧的停用序号不再可靠，清空后由重连后的内核实际状态重新校准。
-    disabledRulesByProfile.removeValue(forKey: profileId)
-    persistDisabledRules()
+    // 自定义规则是全局的：数量/顺序改变会让所有订阅的最终规则序号偏移，清空全部订阅的停用序号，
+    // 之后由重连后的内核实际状态重新校准，避免其他订阅沿用旧序号停用错规则。
+    if !disabledRulesByProfile.isEmpty {
+      disabledRulesByProfile = [:]
+      persistDisabledRules()
+    }
     requestNotificationAuthorizationIfNeeded(for: next)
     flash(message)
+    // 即使当前没有订阅或未连接，自定义规则也已保存，导入订阅并连接后自动生效。
     if isRunning, let profile = activeProfile {
       Task { await startCore(profile: profile, switching: true, ruleHotOnly: true) }
     }
   }
 
   func addCustomRules(_ rules: [NativeCustomRule]) {
-    guard activeProfileId != nil else { flash("请先导入订阅"); return }
     var next = activeCustomRules
     var seen = Set(next.map { $0.raw.lowercased() })
     var added = 0
@@ -1831,7 +2045,6 @@ final class CoreStore: ObservableObject {
   }
 
   func addCustomRule(_ rule: NativeCustomRule) {
-    guard activeProfileId != nil else { flash("请先导入订阅"); return }
     var next = activeCustomRules
     next.append(rule)
     commitCustomRules(next, message: "已添加规则：\(rule.raw)")
@@ -2004,7 +2217,8 @@ final class CoreStore: ObservableObject {
 
   /// 按 mihomo 域名类规则语义（存储顺序）查找第一条命中 host 的启用自定义规则。
   private func customRuleCovering(host: String) -> NativeCustomRule? {
-    guard let profileId = activeProfileId, let rules = customRulesByProfile[profileId] else { return nil }
+    let rules = customRules
+    guard !rules.isEmpty else { return nil }
     for rule in rules where rule.enabled {
       let value = rule.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       if value.isEmpty { continue }
@@ -2134,6 +2348,17 @@ final class CoreStore: ObservableObject {
     defaults.set(autoUpdateIntervalHours, forKey: autoUpdateIntervalKey)
   }
 
+  private func loadArchivedProfiles() {
+    guard let data = UserDefaults.standard.data(forKey: archivedProfilesKey),
+          let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+    archivedProfiles = decoded
+  }
+
+  private func persistArchivedProfiles() {
+    guard let data = try? JSONEncoder().encode(archivedProfiles) else { return }
+    UserDefaults.standard.set(data, forKey: archivedProfilesKey)
+  }
+
   private func loadProfileSyncFailures() {
     guard let data = UserDefaults.standard.data(forKey: profileSyncFailuresKey),
           let decoded = try? JSONDecoder().decode([String: ProfileSyncFailure].self, from: data) else { return }
@@ -2173,6 +2398,18 @@ final class CoreStore: ObservableObject {
     persistAutoUpdateSettings()
   }
 
+  private func loadAutoNodeProbeSettings() {
+    let minutes = UserDefaults.standard.integer(forKey: autoNodeProbeIntervalKey)
+    if Self.autoNodeProbeIntervalOptions.contains(minutes) { autoNodeProbeIntervalMinutes = minutes }
+  }
+
+  /// 节点自动测速（健康探测）间隔：只接受预设值，最低 1 分钟；修改后下一次轮询按新间隔判断是否到期。
+  func setAutoNodeProbeIntervalMinutes(_ minutes: Int) {
+    guard Self.autoNodeProbeIntervalOptions.contains(minutes) else { return }
+    autoNodeProbeIntervalMinutes = minutes
+    UserDefaults.standard.set(minutes, forKey: autoNodeProbeIntervalKey)
+  }
+
   private func autoUpdateLoop() async {
     while !Task.isCancelled {
       await runScheduledAutoUpdateIfDue()
@@ -2181,7 +2418,7 @@ final class CoreStore: ObservableObject {
   }
 
   private func runScheduledAutoUpdateIfDue() async {
-    guard autoUpdateEnabled, !autoUpdateRunning, !busy else { return }
+    guard autoUpdateEnabled, !autoUpdateRunning, !busy, refreshingProfileId == nil else { return }
     let now = Date().timeIntervalSince1970
     let candidates = profiles.filter { ($0.url ?? "").isEmpty == false }
     guard !candidates.isEmpty else { return }
@@ -2208,6 +2445,7 @@ final class CoreStore: ObservableObject {
   func checkSubscriptionsNow() {
     guard !autoUpdateRunning else { return }
     guard !busy else { flash("正在处理其他操作，请稍后再更新订阅"); return }
+    guard refreshingProfileId == nil else { flash("正在刷新订阅，请稍后再更新全部订阅"); return }
     let candidates = profiles.filter { ($0.url ?? "").isEmpty == false }
     guard !candidates.isEmpty else {
       flash("没有可在线更新的订阅")
@@ -2217,48 +2455,30 @@ final class CoreStore: ObservableObject {
   }
 
   private func performAutoUpdate(profiles targets: [NativeStoredProfile]) async {
-    guard !autoUpdateRunning else { return }
+    guard !autoUpdateRunning, refreshingProfileId == nil else { return }
     autoUpdateRunning = true
     defer { autoUpdateRunning = false }
     let now = Date().timeIntervalSince1970
     var updatedNames: [String] = []
     var failures: [String] = []
     var activeRunningUpdated: String?
-    var accountSubscription: (url: String, siteName: String?, error: String?)?
     for profile in targets {
       // 订阅可能在排队/网络等待期间被其他路径删除；跳过已不存在的项，避免以新 UUID 复活。
       guard profiles.contains(where: { $0.id == profile.id }) else { continue }
-      var urlToFetch = profile.url ?? ""
       let kind = profile.kind ?? "subscription"
       autoUpdateLastByProfile[profile.id] = now
       // 让这条订阅的卡片在更新期间显示「同步中…」；与手动刷新的标记分开，互不覆盖。
       autoUpdatingProfileIds.insert(profile.id)
       defer { autoUpdatingProfileIds.remove(profile.id) }
-      if kind == "fboard" {
-        if accountSubscription == nil {
-          do {
-            let (url, site) = try await fetchAccountSubscriptionURL()
-            accountSubscription = (url, site, nil)
-          } catch {
-            accountSubscription = ("", nil, describe(error))
-          }
-        }
-        guard let resolved = accountSubscription, resolved.error == nil, !resolved.url.isEmpty else {
-          let reason = accountSubscription?.error ?? "无法获取账户订阅链接"
-          failures.append("\(profile.name)：\(reason)")
-          recordProfileSyncFailure(profile.id, message: reason)
-          continue
-        }
-        // 账号订阅：先用账户当前订阅链接替换本地旧链接，再下载更新。
-        urlToFetch = resolved.url
-      }
+      // 账号订阅与链接订阅一样，直接按订阅里保存的链接同步；导入前再次确认目标仍在。
+      guard profiles.contains(where: { $0.id == profile.id }) else { continue }
       do {
-        let imported = try await importSubscription(urlString: urlToFetch, suggestedName: kind == "fboard" ? (accountSubscription?.siteName ?? profile.name) : profile.name, kind: kind, activate: false)
+        let imported = try await importSubscription(urlString: profile.url ?? "", suggestedName: nil, kind: kind, activate: false, targetProfileId: profile.id).profile
         updatedNames.append(imported.name)
         // 以导入完成时的真实状态为准，而不是循环开始前的快照。
         if imported.id == activeProfileId, isRunning, snapshot?.profileId == imported.id { activeRunningUpdated = imported.id }
       } catch {
-        failures.append("\(profile.name)：\(error.localizedDescription)")
+        failures.append("「\(profile.name)」\(describe(error))")
         recordSyncFailureIfNeeded(profile.id, error: error)
       }
       saveAutoUpdateLastByProfile()
@@ -2268,11 +2488,11 @@ final class CoreStore: ObservableObject {
     autoUpdateLastRun = stamp
     UserDefaults.standard.set(stamp.timeIntervalSince1970, forKey: autoUpdateLastRunKey)
     if !updatedNames.isEmpty {
-      autoUpdateSummary = "已更新 \(updatedNames.count) 个订阅：\(updatedNames.joined(separator: "、"))"
+      autoUpdateSummary = "已自动更新 \(updatedNames.count) 个订阅：\(updatedNames.joined(separator: "、"))"
       flash(autoUpdateSummary ?? "")
     }
     if !failures.isEmpty {
-      let message = "部分订阅更新失败：\(failures.joined(separator: "；"))"
+      let message = "以下订阅自动更新失败：\(failures.joined(separator: "；"))"
       if updatedNames.isEmpty { autoUpdateSummary = message; flash(message) } else { autoUpdateSummary = "\(autoUpdateSummary ?? "")；\(message)" }
     } else if updatedNames.isEmpty {
       autoUpdateSummary = "所有订阅均为最新"
@@ -2281,150 +2501,10 @@ final class CoreStore: ObservableObject {
     // 只有更新结束时仍是“正在运行的同一个当前订阅”才用新配置重连；用户已暂停/切换则不抢回。
     if let id = activeRunningUpdated, isRunning, activeProfileId == id, profiles.contains(where: { $0.id == id }) {
       let restarted = await applyImportedProfile(id)
-      if restarted { flash("订阅已更新并已重连：\(profiles.first { $0.id == id }?.name ?? "")") }
+      if restarted { flash("已自动更新订阅「\(profiles.first { $0.id == id }?.name ?? "")」并重连") }
     }
   }
 
-  /// 读取原生保存的 Flybit 账号会话（或旧客户端已有会话），取账户当前订阅链接；失效时自动续签一次。
-  private func fetchAccountSubscriptionURL() async throws -> (url: String, siteName: String?) {
-    guard let session = loadAccountSession() else {
-      throw SubscriptionImportError(message: "Flybit 账号已掉线，无法更新这条订阅；请到「订阅 → Flybit 账号」重新登录（当前订阅仍可继续使用）")
-    }
-    var active = session
-    if let expires = Self.parseISO8601(active.expiresAt), expires.timeIntervalSinceNow <= 120 {
-      active = try await refreshAccountSession(active)
-    }
-    do {
-      let result = try await accountRequest(base: active.baseUrl, path: "/api/user/account", body: nil, token: active.accessToken)
-      return try subscriptionFromAccount(result)
-    } catch let error as AccountHTTPFailure where error.status == 401 {
-      // 其他路径（订阅页登录/重置）可能已续签：优先采用存储里的新令牌，不重复使用旧 refresh token。
-      let refreshed: StoredNativeAccountSession
-      if let stored = loadAccountSession(), stored.accessToken != active.accessToken || stored.refreshToken != active.refreshToken {
-        refreshed = stored
-      } else {
-        refreshed = try await refreshAccountSession(active)
-      }
-      let result = try await accountRequest(base: refreshed.baseUrl, path: "/api/user/account", body: nil, token: refreshed.accessToken)
-      return try subscriptionFromAccount(result)
-    }
-  }
-
-  private func subscriptionFromAccount(_ result: Any) throws -> (url: String, siteName: String?) {
-    guard let dictionary = result as? [String: Any], let raw = dictionary["subscription_url"] as? String,
-          var components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-          let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme), components.host != nil else {
-      throw SubscriptionImportError(message: "账户没有返回有效的订阅链接")
-    }
-    var items = components.queryItems ?? []
-    items.removeAll { $0.name == "format" }
-    items.append(URLQueryItem(name: "format", value: "clash_meta"))
-    components.queryItems = items
-    guard let url = components.url else { throw SubscriptionImportError(message: "账户订阅链接格式无效") }
-    return (url.absoluteString, dictionary["site_name"] as? String)
-  }
-
-  private struct StoredNativeAccountSession {
-    var baseUrl: String
-    var accessToken: String
-    var refreshToken: String
-    var expiresAt: String
-    var userJSON: String?
-  }
-
-  private struct AccountHTTPFailure: Error { let status: Int; let message: String }
-
-  private func loadAccountSession() -> StoredNativeAccountSession? {
-    let legacyDismissed = UserDefaults.standard.bool(forKey: FlybitSessionStorage.legacyDismissedKey)
-    if let value = try? store.read(FlybitSessionStorage.sessionKey) as? [String: Any],
-       let base = value["baseUrl"] as? String, let access = value["accessToken"] as? String, !access.isEmpty,
-       let refresh = value["refreshToken"] as? String, let expires = value["expiresAt"] as? String {
-      return StoredNativeAccountSession(baseUrl: base, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: value["userJSON"] as? String)
-    }
-    // 旧客户端已登录的会话：仅在原生从未登录/登出过时只读接管，不改共享存储。
-    if !legacyDismissed, let raw = try? store.read(clientStateKey) as? [String: Any], let legacy = raw["session"] as? [String: Any],
-       let base = legacy["baseUrl"] as? String, let access = legacy["accessToken"] as? String, !access.isEmpty,
-       let refresh = legacy["refreshToken"] as? String, let expires = legacy["expiresAt"] as? String,
-       let user = legacy["user"] as? [String: Any], JSONSerialization.isValidJSONObject(user),
-       let data = try? JSONSerialization.data(withJSONObject: user) {
-      return StoredNativeAccountSession(baseUrl: base, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: String(data: data, encoding: .utf8))
-    }
-    return nil
-  }
-
-  private func persistAccountSession(_ session: StoredNativeAccountSession) {
-    var value: [String: Any] = ["baseUrl": session.baseUrl, "accessToken": session.accessToken, "refreshToken": session.refreshToken, "expiresAt": session.expiresAt]
-    if let userJSON = session.userJSON { value["userJSON"] = userJSON }
-    try? store.write(FlybitSessionStorage.sessionKey, value: value)
-    UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-  }
-
-  private func refreshAccountSession(_ active: StoredNativeAccountSession) async throws -> StoredNativeAccountSession {
-    // 另一条续签路径可能刚完成：存储里的令牌已变就直接采用，避免并发用同一个 refresh token 请求两次
-    // （部分服务器会因此吊销整个会话）。
-    if let latest = loadAccountSession(), latest.refreshToken != active.refreshToken || latest.accessToken != active.accessToken {
-      return latest
-    }
-    do {
-      let result = try await accountRequest(base: active.baseUrl, path: "/api/auth/refresh", body: ["refresh_token": active.refreshToken], token: nil)
-      guard let dictionary = result as? [String: Any], let access = dictionary["access_token"] as? String, !access.isEmpty,
-            let refresh = dictionary["refresh_token"] as? String, let expires = dictionary["expires_at"] as? String else {
-        throw SubscriptionImportError(message: "账号续签响应无效")
-      }
-      var userJSON = active.userJSON
-      if let user = dictionary["user"] as? [String: Any], JSONSerialization.isValidJSONObject(user),
-         let data = try? JSONSerialization.data(withJSONObject: user) { userJSON = String(data: data, encoding: .utf8) }
-      let next = StoredNativeAccountSession(baseUrl: active.baseUrl, accessToken: access, refreshToken: refresh, expiresAt: expires, userJSON: userJSON)
-      persistAccountSession(next)
-      return next
-    } catch let error as AccountHTTPFailure where error.status == 401 {
-      if let latest = loadAccountSession(), latest.refreshToken != active.refreshToken || latest.accessToken != active.accessToken {
-        return latest
-      }
-      try? store.remove(FlybitSessionStorage.sessionKey)
-      UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-      refreshFlybitSessionState()
-      throw SubscriptionImportError(message: "Flybit 登录已过期，请在订阅页重新登录")
-    }
-  }
-
-  private func accountRequest(base: String, path: String, body: [String: Any]?, token: String?) async throws -> Any {
-    guard let url = URL(string: base + path) else { throw SubscriptionImportError(message: "账户请求地址无效") }
-    var request = URLRequest(url: url)
-    request.timeoutInterval = 20
-    request.httpMethod = body == nil ? "GET" : "POST"
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    if let body {
-      request.httpBody = try JSONSerialization.data(withJSONObject: body)
-      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    }
-    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    let data: Data
-    let response: URLResponse
-    do { (data, response) = try await URLSession.shared.data(for: request) }
-    catch { throw SubscriptionImportError(message: "网络请求失败：\(error.localizedDescription)") }
-    guard let http = response as? HTTPURLResponse else { throw SubscriptionImportError(message: "账户服务器没有返回有效响应") }
-    let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    let message = (dict["message"] as? String).map { String($0.prefix(400)) }
-    if http.statusCode == 401 { throw AccountHTTPFailure(status: 401, message: message ?? "登录已失效") }
-    guard (200..<300).contains(http.statusCode) else {
-      throw SubscriptionImportError(message: message ?? "账户请求失败（HTTP \(http.statusCode)）")
-    }
-    if let code = dict["code"] as? Int, code != 0 {
-      throw SubscriptionImportError(message: message ?? "账户请求失败（\(code)）")
-    }
-    return dict["data"] ?? [:]
-  }
-
-  private static func parseISO8601(_ value: String) -> Date? {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = formatter.date(from: value) { return date }
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: value)
-  }
-
-  // MARK: - 离线节点预览与预选
 
   private func loadOfflineSelections() {
     if let decoded = loadSecureValue([String: [String: String]].self, secureKey: "secure." + offlineSelectionsKey, legacyDefaultKey: offlineSelectionsKey) {
@@ -2437,8 +2517,7 @@ final class CoreStore: ObservableObject {
   }
 
   var hasNotifyRules: Bool {
-    guard let id = activeProfileId else { return false }
-    return customRulesByProfile[id]?.contains { $0.notify == true } ?? false
+    customRules.contains { $0.notify == true && $0.enabled }
   }
 
   private func loadRuleNotifyTimestamps() {
@@ -2453,8 +2532,7 @@ final class CoreStore: ObservableObject {
 
   /// 通知检查间隔：开启通知规则里最小的通知间隔（秒），至少 1 秒。
   private func currentMinNotifyInterval() -> Int {
-    guard let id = activeProfileId, let rules = customRulesByProfile[id] else { return 0 }
-    let intervals = rules.filter { $0.notify == true && $0.enabled }.map { $0.effectiveNotifyInterval }
+    let intervals = customRules.filter { $0.notify == true && $0.enabled }.map { $0.effectiveNotifyInterval }
     return max(1, intervals.min() ?? 0)
   }
 
@@ -2473,7 +2551,7 @@ final class CoreStore: ObservableObject {
       guard let array = raw as? [Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: array)
       let hits = try JSONDecoder().decode([NativeRuleHit].self, from: data)
-      let rules = customRulesByProfile[profileId] ?? []
+      let rules = customRules
       var position = 0
       var watched: [(rule: NativeCustomRule, index: Int)] = []
       for rule in rules where rule.enabled && !rule.value.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -2516,11 +2594,58 @@ final class CoreStore: ObservableObject {
     Task { _ = await ensureNotificationAuthorization() }
   }
 
+  private static func notificationStatusValue(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .authorized: return "authorized"
+    case .provisional: return "provisional"
+    case .denied: return "denied"
+    case .notDetermined: return "notDetermined"
+    @unknown default: return "unknown"
+    }
+  }
+
+  private func applyNotificationStatus(_ status: UNAuthorizationStatus) {
+    notificationPermissionStatus = Self.notificationStatusValue(status)
+    notificationAuthorized = status == .authorized || status == .provisional
+  }
+
+  /// 刷新系统通知授权状态（设置页显示；iOS/macOS 通知被拒绝后系统不会再弹授权框，只能去系统设置重新开启）。
+  func refreshNotificationPermissionStatus() async {
+    let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    applyNotificationStatus(status)
+  }
+
+  /// 设置页「请求授权 / 重新授权」：未决定时弹出系统授权框；已被拒绝时直接打开系统通知设置让用户手动重新开启。
+  func requestNotificationPermission() {
+    Task {
+      let center = UNUserNotificationCenter.current()
+      let status = await center.notificationSettings().authorizationStatus
+      if status == .notDetermined {
+        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+      } else if status == .denied {
+        openSystemNotificationSettings()
+      }
+      await refreshNotificationPermissionStatus()
+    }
+  }
+
+  /// 打开系统「通知」设置页（Bix 的系统通知开关与规则命中通知共用同一个权限）。
+  func openSystemNotificationSettings() {
+    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
   private func ensureNotificationAuthorization() async -> Bool {
-    if notificationAuthorized { return true }
+    let center = UNUserNotificationCenter.current()
+    let status = await center.notificationSettings().authorizationStatus
+    applyNotificationStatus(status)
+    if status == .authorized || status == .provisional { return true }
+    guard status == .notDetermined else { return false }
     do {
-      let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+      let granted = try await center.requestAuthorization(options: [.alert, .sound])
       notificationAuthorized = granted
+      await refreshNotificationPermissionStatus()
       return granted
     } catch {
       return false
@@ -2537,7 +2662,7 @@ final class CoreStore: ObservableObject {
     let key = "\(profile.id)|\(profile.revision)"
     guard offlinePreviewKey != key || offlinePreview == nil else { return }
     offlinePreviewKey = key
-    let ruleConfig = NativeCustomRuleConfig.applying(customRules: customRulesByProfile[profile.id] ?? [], to: profile.config)
+    let ruleConfig = NativeCustomRuleConfig.applying(customRules: customRules, to: profile.config)
     let chainCompiled = NativeProxyChainCompiler.compile(
       chains: proxyChainsByProfile[profile.id] ?? [], ownerProfileId: profile.id,
       profiles: profiles, chainsByProfile: proxyChainsByProfile, config: ruleConfig
@@ -2667,9 +2792,14 @@ final class CoreStore: ObservableObject {
     return result
   }
 
+  private var protocolByNameCache: [String: String] = [:]
+  private var protocolByNameCacheKey = ""
+
   /// 节点名 → 原始协议 type：运行快照优先，其次策略组成员与离线预览节点。
-  /// 单次线性构建字典，避免逐节点渲染时 O(n²) 扫描。
+  /// 单次线性构建字典并按拓扑/预览版本缓存，避免节点页与菜单每次重绘都重新遍历全部节点。
   func nodeProtocolsByName() -> [String: String] {
+    let key = "\(snapshot?.instanceId ?? "")|\(snapshot?.revision ?? "")|\(snapshot?.nodes?.count ?? 0)|\(snapshot?.groups?.count ?? 0)|\(isRunning)|\(offlinePreviewKey ?? "")|\(profiles.count)"
+    if key == protocolByNameCacheKey { return protocolByNameCache }
     var result: [String: String] = [:]
     for node in snapshot?.nodes ?? [] {
       guard let name = node.name, let type = node.type, !type.isEmpty, result[name] == nil else { continue }
@@ -2685,6 +2815,8 @@ final class CoreStore: ObservableObject {
     for node in offlinePreview?.nodes ?? [] where result[node.name] == nil && !node.type.isEmpty {
       result[node.name] = node.type
     }
+    protocolByNameCache = result
+    protocolByNameCacheKey = key
     return result
   }
 
@@ -2696,7 +2828,36 @@ final class CoreStore: ObservableObject {
     return .untested
   }
 
-  func testNodeLatency(_ name: String) { testNodeLatencies(names: [name]) }
+  /// 自动健康探测：内核已接管（系统代理或 TUN 开启）且处于规则/全局模式时，
+  /// 连接或切换节点后立即探测所选节点一次，之后按设置间隔（默认 1 分钟，最低 1 分钟）复测；不占用手动批量测速的进度状态。
+  private func maybeAutoProbeSelectedNode() {
+    guard isRunning, !busy, !isChanging, mode != "direct", kernelConnected,
+          !latencyBatchRunning, !autoNodeProbeRunning else { return }
+    guard let node = selectedStatusNodeName, !Self.directLikeNodeNames.contains(node.uppercased()) else { return }
+    guard let profileId = snapshot?.profileId, !profileId.isEmpty,
+          let revision = snapshot?.revision, !revision.isEmpty,
+          let instanceId = snapshot?.instanceId, !instanceId.isEmpty else { return }
+    let key = "\(profileId)|\(revision)|\(instanceId)|\(node)|\(latencyTestURL)|\(latencyTestTimeoutMs)"
+    let now = Date()
+    if key == lastAutoNodeProbeKey, now.timeIntervalSince(lastAutoNodeProbeAt) < autoNodeProbeInterval { return }
+    lastAutoNodeProbeKey = key
+    lastAutoNodeProbeAt = now
+    autoNodeProbeRunning = true
+    let url = latencyTestURL
+    let timeout = latencyTestTimeoutMs
+    Task { [weak self] in
+      let result = await NativeNodeLatencyTester.measure(name: node, profileId: profileId, revision: revision, instanceId: instanceId, url: url, timeoutMs: timeout)
+      guard let self else { return }
+      self.autoNodeProbeRunning = false
+      guard self.latencyScopeIsCurrent(profileId: profileId, revision: revision, instanceId: instanceId) else { return }
+      // 自动与手动测速结果互相覆盖是预期行为：谁最后完成谁生效；只拒绝比现有结果更旧的返回值。
+      if let existing = self.nodeLatenciesByProfile[profileId]?[node], existing.testedAt > result.testedAt { return }
+      // 只更新内存中的测速缓存，不写入手动测速进度/提示；状态灯随 nodeLatenciesByProfile 实时刷新。
+      var map = self.nodeLatenciesByProfile[profileId] ?? [:]
+      map[node] = result
+      self.nodeLatenciesByProfile[profileId] = map
+    }
+  }
 
   func testAllNodeLatencies() { testNodeLatencies(names: testableNodeNames) }
 
@@ -2781,23 +2942,49 @@ final class CoreStore: ObservableObject {
     return keys.contains { text.contains($0) }
   }
 
-  /// 提示显示在窗口顶部的悬浮层中（不参与布局）；普通提示约 5 秒消失，重要提示保留到用户关闭或下一条替换。
+  /// 全局操作结果统一复用规则命中的系统通知（UNUserNotificationCenter），不在主窗口/菜单面板/弹窗内再叠提示条；
+  /// 系统通知不可用（权限被拒/被撤销或提交失败）时退回右上角应用内提示，保证用户仍能看到结果。
+  /// toast 字段仅保留给菜单内加载失败等内联错误读取并在超时后清空。
   func flash(_ text: String) {
     toastTask?.cancel()
     toast = text
-    toastIsSticky = Self.isImportantMessage(text)
-    guard !toastIsSticky else { return }
+    toastIsError = Self.isImportantMessage(text)
+    let important = toastIsError
+    Task { [weak self] in
+      guard let self else { return }
+      let delivered = await self.deliverSystemNotice(text: text, important: important)
+      if !delivered { FallbackNoticePresenter.shared.show(text: text, isError: important) }
+    }
+    let nanoseconds: UInt64 = toastIsError ? 8_000_000_000 : 4_000_000_000
     toastTask = Task { [weak self] in
-      do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+      do { try await Task.sleep(nanoseconds: nanoseconds) } catch { return }
       guard !Task.isCancelled else { return }
-      if self?.toast == text { self?.toast = nil; self?.toastIsSticky = false }
+      if self?.toast == text { self?.toast = nil; self?.toastIsError = false }
+    }
+  }
+
+  /// 发送一条与规则命中同款的系统通知；返回是否成功提交到通知中心（权限不可用或提交失败返回 false）。
+  private func deliverSystemNotice(text: String, important: Bool) async -> Bool {
+    guard await ensureNotificationAuthorization() else { return false }
+    let content = UNMutableNotificationContent()
+    content.title = "Bix"
+    content.body = String(text.prefix(400))
+    if important { content.sound = .default }
+    let identifier = "notice-\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(8))"
+    do {
+      try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+      return true
+    } catch {
+      return false
     }
   }
 
   func dismissToast() {
     toastTask?.cancel()
+    toastTask = nil
     toast = nil
-    toastIsSticky = false
+    toastIsError = false
+    FallbackNoticePresenter.shared.dismiss()
   }
 
   private func describe(_ error: Error) -> String {
@@ -2810,6 +2997,8 @@ struct NativeTrafficResult: Decodable {
   var retentionDays: Int?
   var today: String?
   var rows: [NativeTrafficDay]?
+  /// 本地仍保有流量记录的订阅标识（含已删除订阅）。
+  var profiles: [String]?
   var breakdown: NativeTrafficBreakdown?
 }
 
@@ -2845,6 +3034,31 @@ struct NativeLogPage: Decodable {
   var more: Bool?
 }
 
+
+/// 账号订阅的绑定信息：登录成功后从服务器取得并写入订阅记录，用于识别同一账号、防止串号。
+struct AccountBinding {
+  /// 站点 origin + "#" + 账号 id（账号 id 来自登录响应，不可修改）。
+  var key: String
+  /// 账号显示名（用户名/邮箱），仅用于展示。
+  var name: String?
+  /// 面板站点 origin，例如 https://flybit.vip
+  var site: String
+
+  /// 提示里展示的账号名：优先显示名，没有则显示账号 id。
+  var label: String {
+    if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return name }
+    return key.components(separatedBy: "#").last ?? key
+  }
+}
+
+/// 订阅导入的结果：导入到的订阅，以及本次是新增、命中已有订阅，还是命中了已绑定账号的账号订阅。
+struct SubscriptionImportResult {
+  var profile: NativeStoredProfile
+  /// 本次是否新建了订阅（否则是更新已有订阅）。
+  var created: Bool
+  /// 命中已有账号订阅：只同步配置，保留它原来的来源与账号绑定（手动导入撞到账号订阅，或账号登录撞到别的账号）。
+  var keptExistingBinding: Bool
+}
 
 struct SubscriptionImportError: LocalizedError {
   let message: String

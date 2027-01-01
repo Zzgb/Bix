@@ -232,3 +232,27 @@ func TestRoutingTraceResolvesOnlyForMatchingIPRules(t *testing.T) {
 		t.Fatalf("内核实例校验不正确：%+v", stale)
 	}
 }
+
+func TestRoutingTraceAcceptsFullURLAndLongHost(t *testing.T) {
+	const host = "eo.api.anich.sends.eu.org.cdn.cloudflare.net"
+	e := featureEngine(t, `
+rules:
+  - 'DOMAIN-SUFFIX,cdn.cloudflare.net,DIRECT'
+  - 'MATCH,REJECT'
+`)
+	inputs := []string{
+		host,
+		"https://" + host + "/bangumi/search?keyword=CLANNAD&skip=0&res=true",
+		"HTTPS://" + host + ":8443/path?q=1#fragment",
+	}
+	for _, input := range inputs {
+		result := readRoutingTrace(t, e, routingTraceOptions{Host: input})
+		if result.Outbound != "DIRECT" || result.MatchedRule == nil || result.MatchedRule.Payload != "cdn.cloudflare.net" {
+			t.Fatalf("输入 %q 未按主机名匹配到直连规则：%+v", input, result)
+		}
+	}
+	_, err := (&routingTraceOptions{Host: "https:///missing-host", Revision: "feature"}).metadata()
+	if err == nil {
+		t.Fatal("缺少主机名的 URL 应该被拒绝")
+	}
+}

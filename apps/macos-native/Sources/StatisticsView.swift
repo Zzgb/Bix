@@ -1,6 +1,13 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
+
+struct StatisticsProfileOption: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let archived: Bool
+}
 
 @MainActor
 private final class StatisticsViewModel: ObservableObject {
@@ -11,26 +18,120 @@ private final class StatisticsViewModel: ObservableObject {
   @Published var seriesFilter: String = "both"
   /// 目标域名排行当前页（内核 1 基、每页 10 条）。
   @Published var rankingPage: Int = 1
+  @Published private(set) var statistics: NativeTrafficResult?
+  @Published private(set) var statisticsError: String?
+  @Published private(set) var profileOptions: [StatisticsProfileOption] = []
+  @Published private(set) var activeProfileId: String?
+  @Published private(set) var isInteractive = false
+
+  static let allProfilesTag = "__all__"
+
+  private let store: CoreStore
+  private var cancellables = Set<AnyCancellable>()
+  private var profilesSnapshot: [NativeStoredProfile] = []
+  private var archivedSnapshot: [String: String] = [:]
+  private var historyIds = Set<String>()
+
+  init(store: CoreStore) {
+    self.store = store
+    // 只订阅统计页真正用到的数据；主轮询每秒刷新快照不会再带着整页重算。
+    store.$statistics
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in
+        guard let self else { return }
+        self.statistics = value
+        self.historyIds = Set(value?.profiles ?? [])
+        self.rebuildProfileOptions()
+      }
+      .store(in: &cancellables)
+    store.$statisticsError
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in self?.statisticsError = value }
+      .store(in: &cancellables)
+    store.$profiles
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in
+        self?.profilesSnapshot = value
+        self?.refreshActiveProfileId()
+        self?.rebuildProfileOptions()
+      }
+      .store(in: &cancellables)
+    store.$archivedProfiles
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in
+        self?.archivedSnapshot = value
+        self?.rebuildProfileOptions()
+      }
+      .store(in: &cancellables)
+    Publishers.CombineLatest(store.$storedActiveProfileId, store.$snapshot.map { $0?.profileId }.removeDuplicates())
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] _, _ in self?.refreshActiveProfileId() }
+      .store(in: &cancellables)
+    Publishers.CombineLatest(store.$isMainWindowVisible, store.$isMenuPanelOpen)
+      .map { $0 || $1 }
+      .removeDuplicates()
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] value in self?.isInteractive = value }
+      .store(in: &cancellables)
+  }
+
+  private func refreshActiveProfileId() {
+    let runningId = store.snapshot?.profileId
+    let storedId = store.storedActiveProfileId
+    let active: String?
+    if let runningId, profilesSnapshot.contains(where: { $0.id == runningId }) {
+      active = runningId
+    } else if let storedId, profilesSnapshot.contains(where: { $0.id == storedId }) {
+      active = storedId
+    } else {
+      active = profilesSnapshot.first?.id
+    }
+    if activeProfileId != active { activeProfileId = active }
+  }
+
+  private func rebuildProfileOptions() {
+    var options: [StatisticsProfileOption] = []
+    var seen = Set<String>()
+    for profile in profilesSnapshot where seen.insert(profile.id).inserted {
+      options.append(StatisticsProfileOption(id: profile.id, name: profile.name, archived: false))
+    }
+    // 首次进入时统计结果还没回来，先列出全部已删除订阅；拿到内核返回的历史订阅列表后只保留仍有记录的。
+    let archivedIds = archivedSnapshot.keys.filter { id in
+      !seen.contains(id) && (statistics == nil || historyIds.contains(id) || selectedProfileId == id)
+    }.sorted { (archivedSnapshot[$0] ?? "") < (archivedSnapshot[$1] ?? "") }
+    for id in archivedIds {
+      options.append(StatisticsProfileOption(id: id, name: archivedSnapshot[id] ?? "已删除的订阅", archived: true))
+    }
+    // 更早删除、未记录名称但本地仍保有历史记录的订阅：按 id 后缀列出，仍可单独查看。
+    for id in historyIds.sorted() where !seen.contains(id) && archivedSnapshot[id] == nil {
+      options.append(StatisticsProfileOption(id: id, name: "已删除订阅（\(String(id.suffix(8)))）", archived: true))
+    }
+    if options != profileOptions { profileOptions = options }
+  }
+
+  var isAllProfiles: Bool { selectedProfileId == Self.allProfilesTag }
+  var effectiveProfileId: String? {
+    if isAllProfiles { return nil }
+    if let selected = selectedProfileId, profileOptions.contains(where: { $0.id == selected }) { return selected }
+    if let activeProfileId { return activeProfileId }
+    return profileOptions.first?.id
+  }
+  var hasSources: Bool { !profileOptions.isEmpty || activeProfileId != nil }
 }
 
 /// 流量统计区块（嵌入「日志与统计」页）：按当前配置展示日汇总、趋势和域名排行。
 struct StatisticsContent: View {
-  @EnvironmentObject private var store: CoreStore
-  @StateObject private var model = StatisticsViewModel()
+  private let store: CoreStore
+  @StateObject private var model: StatisticsViewModel
 
-  private static let allProfilesTag = "__all__"
-  private var result: NativeTrafficResult? { store.statistics }
-  private var isAllProfiles: Bool { model.selectedProfileId == Self.allProfilesTag }
-  private var effectiveProfileId: String? {
-    if isAllProfiles { return nil }
-    if let selected = model.selectedProfileId, store.profiles.contains(where: { $0.id == selected }) { return selected }
-    return store.activeProfileId
+  init(store: CoreStore) {
+    self.store = store
+    _model = StateObject(wrappedValue: StatisticsViewModel(store: store))
   }
-  private var effectiveProfileName: String {
-    if isAllProfiles { return "全部订阅（\(store.profiles.count) 个）" }
-    if let id = effectiveProfileId, let profile = store.profiles.first(where: { $0.id == id }) { return profile.name }
-    return store.airportName
-  }
+
+  private var result: NativeTrafficResult? { model.statistics }
+  private var isAllProfiles: Bool { model.isAllProfiles }
+  private var effectiveProfileId: String? { model.effectiveProfileId }
   private var todayKey: String { result?.today ?? nodexTodayKey() }
 
   private var periodRows: [NativeTrafficDay] {
@@ -39,10 +140,7 @@ struct StatisticsContent: View {
   }
 
   private var cutoffKey: String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(identifier: "UTC")
-    formatter.dateFormat = "yyyy-MM-dd"
+    let formatter = Self.utcDayFormatter
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
     guard let today = formatter.date(from: todayKey),
@@ -64,7 +162,7 @@ struct StatisticsContent: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       notices
-      if store.activeProfile == nil {
+      if model.profileOptions.isEmpty && model.activeProfileId == nil && result?.rows?.isEmpty != false {
         NodexNotice(symbol: "tray", text: "尚未读取到配置，无法统计流量。", tint: .secondary)
       } else {
         controls
@@ -74,9 +172,9 @@ struct StatisticsContent: View {
       }
     }
     .onDisappear { store.clearStatisticsCache() }
-    .task(id: "\(isAllProfiles ? "all" : (effectiveProfileId ?? ""))-\(store.profiles.count)-\(model.days)-\(model.rankingPage)-\(store.isInteractive)") {
-      guard store.isInteractive else { return }
-      while !Task.isCancelled, store.isInteractive {
+    .task(id: "\(isAllProfiles ? "all" : (effectiveProfileId ?? ""))-\(model.profileOptions.count)-\(model.days)-\(model.rankingPage)-\(model.isInteractive)") {
+      guard model.isInteractive else { return }
+      while !Task.isCancelled, model.isInteractive {
         await store.refreshStatistics(days: model.days, page: model.rankingPage, profileId: effectiveProfileId, allProfiles: isAllProfiles)
         do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
       }
@@ -89,7 +187,7 @@ struct StatisticsContent: View {
   }
 
   @ViewBuilder private var notices: some View {
-    if let error = store.statisticsError {
+    if let error = model.statisticsError {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取流量统计失败：\(error)", tint: .orange)
     }
   }
@@ -99,11 +197,13 @@ struct StatisticsContent: View {
       HStack(spacing: 8) {
         Text("统计订阅").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
         Picker("统计订阅", selection: Binding(
-          get: { isAllProfiles ? Self.allProfilesTag : (effectiveProfileId ?? "") },
+          get: { isAllProfiles ? StatisticsViewModel.allProfilesTag : (effectiveProfileId ?? "") },
           set: { model.selectedProfileId = $0 }
         )) {
-          Text("全部订阅").tag(Self.allProfilesTag)
-          ForEach(store.profiles) { profile in Text(profile.name).tag(profile.id) }
+          Text("全部订阅").tag(StatisticsViewModel.allProfilesTag)
+          ForEach(model.profileOptions) { option in
+            Text(option.archived ? "\(option.name)（已删除）" : option.name).tag(option.id)
+          }
         }
         .labelsHidden()
         .pickerStyle(.menu)
@@ -234,17 +334,17 @@ struct StatisticsContent: View {
     return calendar
   }
 
-  private var dayKeyFormatter: DateFormatter {
+  private static let utcDayFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "UTC")
     formatter.dateFormat = "yyyy-MM-dd"
     return formatter
-  }
+  }()
 
   /// 区间内每一天（含没有记录的日子），按 UTC 自然日对齐。
   private var trendDays: [TrendDay] {
-    let formatter = dayKeyFormatter
+    let formatter = Self.utcDayFormatter
     let calendar = utcCalendar
     guard let start = formatter.date(from: cutoffKey), let end = formatter.date(from: todayKey) else { return [] }
     var byKey: [String: NativeTrafficDay] = [:]
