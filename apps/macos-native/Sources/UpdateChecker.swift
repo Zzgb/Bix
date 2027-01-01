@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import UserNotifications
 
 /// GitHub 最新 Release 检查：只读公共 API，不上传任何本机信息。
 /// 支持手动检查与默认 24 小时自动检查（可在设置中关闭）。
@@ -114,7 +115,7 @@ final class UpdateChecker: ObservableObject {
         if comparison > 0 {
           status = "发现新版本 \(tag)（当前 \(current)）"
           updateAvailable = true
-          presentUpdateAlert(tag: tag, current: current, url: releaseURL)
+          await postUpdateNotification(tag: tag)
         } else if comparison == 0 {
           status = "当前已是最新版本 \(tag)"
         } else {
@@ -126,19 +127,27 @@ final class UpdateChecker: ObservableObject {
     }
   }
 
-  /// 有更新时由 App 全局弹出系统弹窗，不依赖设置页是否打开。
-  private func presentUpdateAlert(tag: String, current: String, url: URL?) {
-    let alert = NSAlert()
-    alert.alertStyle = .informational
-    alert.messageText = "发现新版本 \(tag)"
-    alert.informativeText = installMethod == .homebrew
-      ? "当前版本 \(current)。在终端运行 \(Self.brewUpgradeCommand) 即可更新，或打开 GitHub 发布页。"
-      : "当前版本 \(current)。是否打开 GitHub 发布页查看并下载？"
-    alert.addButton(withTitle: "打开发布页")
-    alert.addButton(withTitle: "稍后")
-    if NSApp.isHidden { NSApp.unhide(nil) }
-    NSApp.activate(ignoringOtherApps: true)
-    if alert.runModal() == .alertFirstButtonReturn, let url { NSWorkspace.shared.open(url) }
+  private static let lastNotifiedTagKey = "io.github.zzgb.bix.update.last-notified-tag"
+
+  /// 发现新版本时发一条系统通知，不弹窗打断；同一版本只通知一次。
+  private func postUpdateNotification(tag: String) async {
+    let defaults = UserDefaults.standard
+    guard defaults.string(forKey: Self.lastNotifiedTagKey) != tag else { return }
+    let center = UNUserNotificationCenter.current()
+    let status = await center.notificationSettings().authorizationStatus
+    var granted = status == .authorized || status == .provisional
+    if status == .notDetermined {
+      granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+    guard granted else { return }
+    let content = UNMutableNotificationContent()
+    content.title = "Bix 有新版本 \(tag)"
+    content.body = installMethod == .homebrew
+      ? "在终端运行 \(Self.brewUpgradeCommand) 即可更新"
+      : "打开「设置 → 关于」前往发布页下载"
+    content.sound = .default
+    try? await center.add(UNNotificationRequest(identifier: "update-\(tag)", content: content, trigger: nil))
+    defaults.set(tag, forKey: Self.lastNotifiedTagKey)
   }
 
   /// 返回 latest 相对 current 的比较：>0 表示有更新，==0 相同，<0 当前更新；无法解析时按字符串相等回退。

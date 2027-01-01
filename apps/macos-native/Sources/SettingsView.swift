@@ -397,7 +397,7 @@ struct SettingsView: View {
   private var aboutSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       AboutRow(title: "客户端", value: "Bix · 越过边界，隐去来路")
-      AboutRow(title: "版本", value: versionText)
+      AboutRow(title: "版本", value: versionText, badge: updateChecker.updateAvailable ? "NEW" : nil)
       AboutRow(title: "内核", value: store.snapshot?.coreVersion ?? "未获取")
       Divider().opacity(0.4).padding(.vertical, 4)
       HStack(spacing: 12) {
@@ -487,11 +487,20 @@ private struct SettingsToggleRow: View {
 private struct AboutRow: View {
   let title: String
   let value: String
+  var badge: String? = nil
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).frame(width: 72, alignment: .leading)
       Text(value).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary).monospacedDigit().textSelection(.enabled)
+      if let badge {
+        Text(badge)
+          .font(.system(size: 9, weight: .bold))
+          .foregroundStyle(.white)
+          .padding(.horizontal, 5)
+          .padding(.vertical, 1.5)
+          .background(Capsule().fill(Color.red))
+      }
       Spacer(minLength: 0)
     }
   }
