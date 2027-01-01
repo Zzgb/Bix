@@ -53,7 +53,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let self else { return }
         let main = min(max(height.rounded(), 120), 780)
         let cascade = min(max(cascadeHeight.rounded(), 220), 620)
-        let next = NSSize(width: sideOpen ? 1013 : 360, height: sideOpen ? max(main, cascade) : main)
+        let next = NSSize(width: sideOpen ? 913 : 360, height: sideOpen ? max(main, cascade) : main)
         if abs(self.popover.contentSize.width - next.width) > 0.5 || abs(self.popover.contentSize.height - next.height) > 0.5 {
           self.popover.contentSize = next
         }

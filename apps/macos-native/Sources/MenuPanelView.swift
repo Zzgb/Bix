@@ -12,8 +12,6 @@ enum NodeSidePage {
 @MainActor
 final class MenuPanelLayout: ObservableObject {
   @Published var mainHeight: CGFloat = 540
-  /// 面板高度上限：跟随"没有连接列表时"的当前高度，列表出现后不再长高，改为面板内滚动。
-  @Published var heightCap: CGFloat = 0
   @Published var cascadeHeight: CGFloat = 420
   @Published var nodePanelOpen = false
   @Published var airportId: String?
@@ -75,11 +73,6 @@ struct MenuPanelView: View {
       ScrollView(.vertical, showsIndicators: true) {
         MainMenuContent(layout: layout, closePopover: closePopover)
           .frame(width: 360)
-          .background(
-            GeometryReader { proxy in
-              Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
-            }
-          )
       }
       .frame(width: 360, height: layout.mainHeight)
       if layout.nodePanelOpen {
@@ -88,11 +81,11 @@ struct MenuPanelView: View {
           .frame(width: 1)
           .frame(height: layout.cascadeHeight)
         NodeCascadePanel(layout: layout, closePopover: closePopover)
-          .frame(width: 652, height: layout.cascadeHeight)
+          .frame(width: 552, height: layout.cascadeHeight)
       }
     }
     .fixedSize(horizontal: true, vertical: false)
-    .background(Color(nsColor: .windowBackgroundColor))
+    .background(VisualEffectView(material: .popover, blending: .behindWindow))
     .overlay(alignment: .top) {
       if let toast = store.toast {
         NoticeCapsule(
@@ -112,11 +105,8 @@ struct MenuPanelView: View {
     .animation(.easeInOut(duration: 0.2), value: store.toast)
     .onPreferenceChange(MainMenuHeightKey.self) { height in
       guard height > 80 else { return }
-      let natural = height.rounded()
-      if prefs.menuConnectionsMode != "list" { layout.heightCap = natural }
-      // 上限 = 无列表时的当前高度 + 220（约够放 5 条连接列表），绝对上限仍是 780。
-      let cap = layout.heightCap > 0 ? layout.heightCap + 220 : 780
-      let clamped = min(max(natural, 120), max(320, min(cap, 780)))
+      // 默认高度 = 顶部块到「复制终端代理命令」为止；其后的快捷开关与打开主窗口/退出需滚动查看。
+      let clamped = min(max(height.rounded(), 200), 780)
       if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
     }
     .onChange(of: cascadeSignature) { _, _ in syncCascadeHeight() }
@@ -139,34 +129,35 @@ private struct MainMenuContent: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      topBlock
-      VStack(spacing: 10) {
-        notices
-        if prefs.hasAnyOverview { overviewCapsule }
-        if prefs.menuConnectionsMode == "list" { connectionsCapsule }
-        actions
+      VStack(spacing: 0) {
+        topBlock
+        VStack(spacing: 10) {
+          notices
+          if prefs.hasAnyOverview { overviewCapsule }
+          if prefs.menuConnectionsMode == "list" { connectionsCapsule }
+          actionsPrefix
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
+      .background(
+        GeometryReader { proxy in
+          Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
+        }
+      )
+      actionsTail
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
     }
   }
 
-  /// 顶部紧凑块（把原标题行与出站模式合并成一页）：第一行 Bix + 指示灯 + 右侧当前订阅名，
-  /// 第二行出站模式标题 + 启停按钮，第三行三个模式胶囊。
+  /// 顶部紧凑块：第一行 Bix + 指示灯 + 右上角启停按钮；
+  /// 第二行把「出站模式」标题与三个模式选项包进同一个胶囊。
   private var topBlock: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Circle().fill(statusColor).frame(width: 9, height: 9)
         Text("Bix").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-        Spacer(minLength: 8)
-        Text(store.airportName)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(.primary.opacity(0.78))
-          .lineLimit(1)
-          .truncationMode(.middle)
-      }
-      HStack(spacing: 8) {
-        Text("出站模式").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
         Spacer(minLength: 8)
         Button(action: { store.togglePower() }) {
           Text(store.powerTitle)
@@ -180,7 +171,20 @@ private struct MainMenuContent: View {
         .disabled(!store.powerEnabled)
         .accessibilityLabel(store.powerTitle)
       }
-      PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
+      HStack(spacing: 10) {
+        Text("出站模式").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
+        PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .background(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .fill(Color(nsColor: .controlBackgroundColor))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+      )
     }
     .padding(.horizontal, 14)
     .padding(.top, 12)
@@ -313,7 +317,8 @@ private struct MainMenuContent: View {
     }
   }
 
-  private var actions: some View {
+  /// 动作区上半：默认高度内可见，到「复制终端代理命令」为止。
+  private var actionsPrefix: some View {
     VStack(spacing: 2) {
       PanelActionRow(
         symbol: "sidebar.right",
@@ -341,6 +346,12 @@ private struct MainMenuContent: View {
         }
       }
 
+    }
+  }
+
+  /// 动作区下半：快捷开关与打开主窗口/退出，超出默认高度，需滚动查看。
+  private var actionsTail: some View {
+    VStack(spacing: 2) {
       if prefs.showQuickSwitches {
         VStack(spacing: 1) {
           if prefs.showSystemProxySwitch {

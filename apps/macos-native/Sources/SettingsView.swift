@@ -134,9 +134,7 @@ struct SettingsView: View {
           SettingsToggleRow(title: "今日流量", isOn: $prefs.showTodayTraffic)
           SettingsToggleRow(title: "订阅流量与到期", isOn: $prefs.showSubscriptionUsage)
           SettingsToggleRow(title: "当前策略", isOn: $prefs.showPolicyGroup)
-          HStack(alignment: .center, spacing: 14) {
-            Text("活跃连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Spacer(minLength: 12)
+          SettingsRow(title: "活跃连接") {
             Picker("活跃连接", selection: $prefs.menuConnectionsMode) {
               Text("关闭").tag("off")
               Text("活跃连接数").tag("count")
@@ -145,9 +143,7 @@ struct SettingsView: View {
             .labelsHidden().pickerStyle(.menu).frame(width: 132).controlSize(.small)
           }
           if prefs.menuConnectionsMode == "list" {
-            HStack(alignment: .center, spacing: 14) {
-              Text("列表条数").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-              Spacer(minLength: 12)
+            SettingsRow(title: "列表条数") {
               Picker("列表条数", selection: $prefs.menuConnectionsCount) {
                 Text("1 条").tag(1)
                 Text("3 条").tag(3)
@@ -165,10 +161,10 @@ struct SettingsView: View {
         Text("快捷入口").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
         VStack(alignment: .leading, spacing: 14) {
           SettingsToggleRow(title: "显示快捷开关区域", isOn: $prefs.showQuickSwitches)
-          SettingsToggleRow(title: "系统代理开关", subtitle: "需开启上一项", isOn: $prefs.showSystemProxySwitch)
-          SettingsToggleRow(title: "TUN 模式开关", subtitle: "需开启上一项", isOn: $prefs.showTunSwitch)
-          SettingsToggleRow(title: "自启动开关", subtitle: "需开启上一项", isOn: $prefs.showStartupSwitch)
-          SettingsToggleRow(title: "复制终端代理命令", subtitle: "未开启 TUN 且已连接时显示", isOn: $prefs.showTerminalCommand)
+          SettingsToggleRow(title: "系统代理开关", isOn: $prefs.showSystemProxySwitch)
+          SettingsToggleRow(title: "TUN 模式开关", isOn: $prefs.showTunSwitch)
+          SettingsToggleRow(title: "自启动开关", isOn: $prefs.showStartupSwitch)
+          SettingsToggleRow(title: "复制终端代理命令", isOn: $prefs.showTerminalCommand)
           SettingsToggleRow(title: "为当前 App 或 URL 添加规则", isOn: $prefs.showQuickAddRule)
         }
         .nodexCard()
@@ -191,6 +187,7 @@ struct SettingsView: View {
       Text("读取浏览器当前标签页域名需要 macOS 自动化授权")
         .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 10) {
+        Spacer(minLength: 12)
         Picker("浏览器", selection: $model.browserBundle) {
           ForEach(model.installedBrowsers) { browser in Text(browser.name).tag(browser.bundleId) }
         }
@@ -201,7 +198,6 @@ struct SettingsView: View {
             NSWorkspace.shared.open(url)
           }
         }.buttonStyle(.bordered)
-        Spacer(minLength: 0)
       }
       if let notice = store.browserPermissionNotice {
         NodexNotice(symbol: "hand.raised.fill", text: notice, tint: .accentColor)
@@ -223,16 +219,11 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 16) {
         SettingsToggleRow(
           title: "定时自动更新订阅",
-          subtitle: "到间隔自动刷新（含 Flybit 账号订阅）",
           isOn: Binding(get: { store.autoUpdateEnabled }, set: { store.setAutoUpdateEnabled($0) }),
           disabled: store.autoUpdateRunning
         )
         Divider().opacity(0.4)
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("更新间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          }
-          Spacer()
+        SettingsRow(title: "更新间隔") {
           Picker("更新间隔", selection: Binding(get: { store.autoUpdateIntervalHours }, set: { store.setAutoUpdateIntervalHours($0) })) {
             Text("每 1 小时").tag(1)
             Text("每 3 小时").tag(3)
@@ -246,15 +237,13 @@ struct SettingsView: View {
           .disabled(store.autoUpdateRunning || !store.autoUpdateEnabled)
         }
         Divider().opacity(0.4)
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("立即更新全部订阅").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+        SettingsRow(title: "立即更新全部订阅") {
+          HStack(spacing: 8) {
+            if store.autoUpdateRunning { ProgressView().controlSize(.small) }
+            Button(store.autoUpdateRunning ? "正在更新…" : "立即检查更新") { store.checkSubscriptionsNow() }
+              .buttonStyle(.borderedProminent)
+              .disabled(store.autoUpdateRunning || store.busy || store.refreshingProfileId != nil)
           }
-          Spacer()
-          if store.autoUpdateRunning { ProgressView().controlSize(.small) }
-          Button(store.autoUpdateRunning ? "正在更新…" : "立即检查更新") { store.checkSubscriptionsNow() }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.autoUpdateRunning || store.busy || store.refreshingProfileId != nil)
         }
         if let last = store.autoUpdateLastRun {
           HStack(spacing: 8) {
@@ -274,18 +263,13 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 18) {
       // 1. 内存保护（低占用第一优先级）
       VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("客户端 + 内核内存").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          }
-          Spacer()
+        SettingsRow(title: "客户端 + 内核内存") {
           Text(store.nativeFootprintBytes.map { nodexBytes(Int64($0)) } ?? "—")
             .font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(.primary).monospacedDigit()
         }
         Divider().opacity(0.4)
         SettingsToggleRow(
           title: "自动内存保护",
-          subtitle: "超过 180MB 清理缓存，超过 300MB 断开较早连接",
           isOn: Binding(get: { store.memoryGuardEnabled }, set: { store.setMemoryGuardEnabled($0) })
         )
         if let action = store.memoryGuardLastAction {
@@ -311,11 +295,7 @@ struct SettingsView: View {
 
       // 3.5 连接分页、统计保存时长与数据清理
       VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("活跃连接每页条数").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          }
-          Spacer(minLength: 12)
+        SettingsRow(title: "活跃连接每页条数") {
           Picker("活跃连接每页条数", selection: Binding(get: { store.connectionsPageSize }, set: { store.setConnectionsPageSize($0) })) {
             Text("5 条").tag(5)
             Text("10 条").tag(10)
@@ -323,11 +303,7 @@ struct SettingsView: View {
           .pickerStyle(.segmented).labelsHidden().frame(width: 156)
         }
         Divider().opacity(0.4)
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("统计记录保存时长").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          }
-          Spacer(minLength: 12)
+        SettingsRow(title: "统计记录保存时长") {
           Picker("统计记录保存时长", selection: Binding(get: { store.trafficRetentionDays }, set: { store.setTrafficRetentionDays($0) })) {
             ForEach([7, 30, 90, 180], id: \.self) { days in Text("\(days) 天").tag(days) }
             if !([7, 30, 90, 180].contains(store.trafficRetentionDays)) {
@@ -337,34 +313,28 @@ struct SettingsView: View {
           .labelsHidden().pickerStyle(.menu).frame(width: 130).disabled(store.busy)
         }
         Divider().opacity(0.4)
-        HStack(spacing: 12) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("数据清理").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+        SettingsRow(title: "数据清理") {
+          HStack(spacing: 8) {
+            Button("清空运行日志") { model.showClearLogsConfirm = true }
+              .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+              .alert("确认清空运行日志？", isPresented: $model.showClearLogsConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("清空日志", role: .destructive) { store.clearLogs() }
+              } message: { Text("将删除全部运行日志且无法恢复。") }
+            Button("清空统计记录") { model.showClearStatsConfirm = true }
+              .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+              .alert("确认清空全部统计记录？", isPresented: $model.showClearStatsConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("清空统计", role: .destructive) { store.clearAllStatistics() }
+              } message: { Text("将删除所有订阅的本地流量统计历史且无法恢复。") }
           }
-          Spacer(minLength: 12)
-          Button("清空运行日志") { model.showClearLogsConfirm = true }
-            .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
-            .alert("确认清空运行日志？", isPresented: $model.showClearLogsConfirm) {
-              Button("取消", role: .cancel) {}
-              Button("清空日志", role: .destructive) { store.clearLogs() }
-            } message: { Text("将删除全部运行日志且无法恢复。") }
-          Button("清空统计记录") { model.showClearStatsConfirm = true }
-            .buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
-            .alert("确认清空全部统计记录？", isPresented: $model.showClearStatsConfirm) {
-              Button("取消", role: .cancel) {}
-              Button("清空统计", role: .destructive) { store.clearAllStatistics() }
-            } message: { Text("将删除所有订阅的本地流量统计历史且无法恢复。") }
         }
       }
       .nodexCard()
 
       // 4. 外观与窗口
       VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .center, spacing: 14) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("外观模式").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          }
-          Spacer(minLength: 12)
+        SettingsRow(title: "外观模式") {
           Picker("外观模式", selection: $prefs.appearanceMode) {
             Text("跟随系统").tag("system")
             Text("浅色").tag("light")
@@ -388,30 +358,26 @@ struct SettingsView: View {
       AboutRow(title: "版本", value: versionText, badge: updateChecker.updateAvailable ? "NEW" : nil)
       AboutRow(title: "内核", value: store.snapshot?.coreVersion ?? "未获取")
       Divider().opacity(0.4).padding(.vertical, 4)
-      HStack(spacing: 12) {
-        Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-        Spacer(minLength: 12)
-        if updateChecker.updateAvailable, updateChecker.installMethod == .homebrew {
-          Button(updateChecker.copiedBrewCommand ? "已复制" : "复制更新命令") { updateChecker.copyBrewUpdateCommand() }
-            .buttonStyle(.bordered).controlSize(.small)
-            .help(UpdateChecker.brewUpdateCommand)
+      SettingsRow(title: "检查更新") {
+        HStack(spacing: 8) {
+          if updateChecker.updateAvailable, updateChecker.installMethod == .homebrew {
+            Button(updateChecker.copiedBrewCommand ? "已复制" : "复制更新命令") { updateChecker.copyBrewUpdateCommand() }
+              .buttonStyle(.bordered).controlSize(.small)
+              .help(UpdateChecker.brewUpdateCommand)
+          }
+          if let url = updateChecker.releaseURL {
+            Button("打开 GitHub 发布页") { NSWorkspace.shared.open(url) }.buttonStyle(.bordered).controlSize(.small)
+          }
+          Button(updateChecker.checking ? "检查中…" : "检查更新") { updateChecker.check() }
+            .buttonStyle(.borderedProminent).controlSize(.small).disabled(updateChecker.checking)
         }
-        if let url = updateChecker.releaseURL {
-          Button("打开 GitHub 发布页") { NSWorkspace.shared.open(url) }.buttonStyle(.bordered).controlSize(.small)
-        }
-        Button(updateChecker.checking ? "检查中…" : "检查更新") { updateChecker.check() }
-          .buttonStyle(.borderedProminent).controlSize(.small).disabled(updateChecker.checking)
       }
-      HStack(alignment: .center, spacing: 12) {
-        Text("自动检测更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-        Spacer(minLength: 12)
+      SettingsRow(title: "自动检测更新") {
         Toggle("", isOn: Binding(get: { updateChecker.autoCheckEnabled }, set: { updateChecker.autoCheckEnabled = $0 }))
           .labelsHidden().toggleStyle(.switch).controlSize(.small).accessibilityLabel("自动检测更新")
       }
       if updateChecker.autoCheckEnabled {
-        HStack(alignment: .center, spacing: 12) {
-          Text("检测间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Spacer(minLength: 12)
+        SettingsRow(title: "检测间隔") {
           Picker("检测间隔", selection: Binding(get: { updateChecker.intervalHours }, set: { updateChecker.intervalHours = $0 })) {
             ForEach(UpdateChecker.intervalOptions, id: \.self) { hours in
               Text(hours == 24 ? "每 24 小时（默认）" : "每 \(hours) 小时").tag(hours)
@@ -441,14 +407,14 @@ struct SettingsView: View {
   }()
 }
 
-private struct SettingsToggleRow: View {
+/// 设置行：左侧标题（可带副标题），右侧控件一律贴右对齐。
+private struct SettingsRow<Trailing: View>: View {
   let title: String
   var subtitle: String? = nil
-  @Binding var isOn: Bool
-  var disabled = false
+  @ViewBuilder let trailing: () -> Trailing
 
   var body: some View {
-    HStack(alignment: .center, spacing: 14) {
+    HStack(alignment: .center, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
         if let subtitle {
@@ -456,6 +422,19 @@ private struct SettingsToggleRow: View {
         }
       }
       Spacer(minLength: 12)
+      trailing()
+    }
+  }
+}
+
+private struct SettingsToggleRow: View {
+  let title: String
+  var subtitle: String? = nil
+  @Binding var isOn: Bool
+  var disabled = false
+
+  var body: some View {
+    SettingsRow(title: title, subtitle: subtitle) {
       Toggle("", isOn: $isOn)
         .labelsHidden()
         .toggleStyle(.switch)

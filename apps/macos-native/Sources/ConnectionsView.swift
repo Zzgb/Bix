@@ -87,8 +87,7 @@ struct ConnectionsSection: View {
   /// 菜单里点了某条连接：展开列表、回到第一页、滚动定位并闪烁。
   /// 主窗口若停在别的页面，切回首页后连接区才出现，所以 onAppear 也要补做一次。
   private func applyPendingFocus() {
-    guard let id = store.focusedConnectionId, model.handledFocusToken != store.focusedConnectionToken else { return }
-    model.handledFocusToken = store.focusedConnectionToken
+    guard let id = store.consumeFocusedConnection() else { return }
     withAnimation(.easeInOut(duration: 0.2)) { model.expanded = true }
     Task { @MainActor in
       // 菜单列表按时间倒序取最新几条，目标连接通常就在第一页；等列表刷新出来再定位。
@@ -169,8 +168,6 @@ private final class ConnectionsViewModel: ObservableObject {
   /// 从菜单跳转过来要高亮的连接 id 与当前闪烁透明度。
   @Published var flashId: String?
   @Published var flashOpacity: Double = 0
-  /// 已处理过的跳转 token，避免重复触发。
-  @Published var handledFocusToken = 0
 }
 
 private struct ConnectionRow: View {

@@ -1364,6 +1364,13 @@ final class CoreStore: ObservableObject {
     focusedConnectionToken += 1
   }
 
+  /// 取走一次待处理的跳转目标并清空；再次进入首页时不会重复跳转。
+  func consumeFocusedConnection() -> String? {
+    guard let id = focusedConnectionId else { return nil }
+    focusedConnectionId = nil
+    return id
+  }
+
   func refreshConnections(page: Int? = nil) async {
     if let page { connectionsPage = max(0, page) }
     let requestedPage = connectionsPage
