@@ -182,6 +182,7 @@ private struct SourceFilterChip: View {
 }
 
 private struct ProfileRow: View {
+  @EnvironmentObject private var store: CoreStore
   let profile: NativeStoredProfile
   let isActive: Bool
   let isRunning: Bool
@@ -211,12 +212,12 @@ private struct ProfileRow: View {
             .foregroundStyle(source.tint)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(source.tint.opacity(0.13), in: Capsule())
-          if isActive {
-            Text(isRunning ? "使用中" : "当前")
+          if source == .flybit, !store.hasFlybitSession {
+            Text("账号未登录")
               .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
+              .foregroundStyle(Color.orange)
               .padding(.horizontal, 7).padding(.vertical, 2)
-              .background(Color.accentColor.opacity(0.13), in: Capsule())
+              .background(Color.orange.opacity(0.13), in: Capsule())
           }
         }
         if let detail = nodexUsageDetail(profile) {

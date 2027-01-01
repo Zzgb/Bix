@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -22,6 +23,46 @@ enum ImportMode: String, CaseIterable, Identifiable {
 struct FlybitAccountError: LocalizedError {
   let message: String
   var errorDescription: String? { message }
+}
+
+/// Flybit 登录凭据的钥匙串存取（登录钥匙串的通用密码项，服务名按站点区分）。
+enum FlybitKeychain {
+  static func service(for baseUrl: String) -> String {
+    "io.github.zzgb.bix.flybit." + (URL(string: baseUrl)?.host ?? baseUrl)
+  }
+
+  static func save(baseUrl: String, identifier: String, password: String) {
+    guard !identifier.isEmpty, !password.isEmpty else { return }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrAccount as String: identifier,
+    ]
+    let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(password.utf8)] as CFDictionary)
+    if update == errSecItemNotFound {
+      var add = query
+      add[kSecValueData as String] = Data(password.utf8)
+      SecItemAdd(add as CFDictionary, nil)
+    }
+  }
+
+  static func load(baseUrl: String) -> [(identifier: String, password: String)] {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service(for: baseUrl),
+      kSecReturnAttributes as String: true,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    var result: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+    return items.compactMap { item in
+      guard let account = item[kSecAttrAccount as String] as? String,
+            let data = item[kSecValueData as String] as? Data,
+            let password = String(data: data, encoding: .utf8) else { return nil }
+      return (account, password)
+    }
+  }
 }
 
 /// 原生账号会话的存储键；legacyDismissedKey 记录是否曾用原生登录/登出/过期，防止旧客户端遗留会话在登出后复活。
@@ -58,6 +99,8 @@ final class FlybitAccountModel: ObservableObject {
   @Published private(set) var captchaImageData: Data?
   @Published private(set) var twoFactorChallenge: String?
   @Published var twoFactorCode = ""
+  /// 钥匙串里为当前站点保存过的账号（登录表单可一键填充）。
+  @Published private(set) var keychainAccounts: [String] = []
   @Published private(set) var session: FlybitSession?
   @Published private(set) var accountSiteName: String?
   @Published private(set) var accountDisplayName: String?
@@ -88,6 +131,23 @@ final class FlybitAccountModel: ObservableObject {
     }
     // 默认停留在「订阅链接」；只有用户主动切到 Flybit 账号登录时才准备站点验证码或刷新账号信息。
     mode = .link
+  }
+
+  /// 读取钥匙串里当前站点的账号；只有一个时直接填入表单。
+  func loadKeychainAccounts() {
+    let entries = FlybitKeychain.load(baseUrl: baseUrl)
+    keychainAccounts = entries.map(\.identifier)
+    if identifier.isEmpty, password.isEmpty, entries.count == 1 {
+      identifier = entries[0].identifier
+      password = entries[0].password
+    }
+  }
+
+  /// 用钥匙串里指定账号填充用户名与密码。
+  func fillFromKeychain(_ account: String) {
+    guard let entry = FlybitKeychain.load(baseUrl: baseUrl).first(where: { $0.identifier == account }) else { return }
+    identifier = entry.identifier
+    password = entry.password
   }
 
   /// 用户切到 Flybit 账号登录页时按需准备内容，避免打开导入弹窗就发请求/转圈。
@@ -210,6 +270,9 @@ final class FlybitAccountModel: ObservableObject {
           return
         }
         try acceptLogin(base: base, result: dictionary)
+        if !password.isEmpty {
+          FlybitKeychain.save(baseUrl: base, identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+        }
         password = ""
         captchaCode = ""
         try await finishLogin()
@@ -256,6 +319,9 @@ final class FlybitAccountModel: ObservableObject {
         let result = try await publicRequest(base: base, path: "/api/auth/2fa/login", body: ["challenge_token": challenge, "code": code])
         guard let dictionary = result as? [String: Any] else { throw FlybitAccountError(message: "两步验证响应格式无效") }
         try acceptLogin(base: base, result: dictionary)
+        if !password.isEmpty {
+          FlybitKeychain.save(baseUrl: base, identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+        }
         twoFactorChallenge = nil
         twoFactorCode = ""
         password = ""
@@ -409,13 +475,6 @@ final class FlybitAccountModel: ObservableObject {
       let refreshed = try await refreshSession(active)
       return try await apiRequest(base: refreshed.baseUrl, path: path, method: method, body: body, token: refreshed.accessToken)
     }
-  }
-
-  /// 定时保活：存储里有会话且访问令牌快过期时提前续签，避免长时间不操作后服务端把会话回收。
-  func keepAliveIfNeeded(within seconds: TimeInterval = 1800) async {
-    guard let active = currentStoredSession() else { return }
-    guard let expires = Self.parseDate(active.expiresAt), expires.timeIntervalSinceNow <= seconds else { return }
-    _ = try? await refreshSession(active)
   }
 
   /// 进行中的续签任务：并发调用共享同一个结果，避免两个任务同时携带同一个 refresh token
@@ -823,9 +882,21 @@ struct SubscriptionImportCard: View {
           if model.busy { ProgressView().controlSize(.small) }
           Spacer()
         }
+        if model.keychainAccounts.count > 1 {
+          HStack(spacing: 8) {
+            Text("钥匙串账号").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
+            ForEach(model.keychainAccounts, id: \.self) { account in
+              Button(account) { model.fillFromKeychain(account) }
+                .buttonStyle(.bordered).controlSize(.small)
+                .disabled(model.busy)
+            }
+            Spacer(minLength: 0)
+          }
+        }
         Text("登录后自动导入并设为当前订阅。")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
       }
+      .onAppear { model.loadKeychainAccounts() }
     }
   }
 }

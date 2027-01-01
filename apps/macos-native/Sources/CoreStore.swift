@@ -54,6 +54,9 @@ final class CoreStore: ObservableObject {
   /// 从菜单跳转到首页时要定位高亮的连接；token 每次自增以便重复触发。
   @Published private(set) var focusedConnectionId: String?
   @Published private(set) var focusedConnectionToken = 0
+  /// 本机是否保有 Flybit 账号会话（供订阅卡片显示「账号未登录」）。
+  @Published private(set) var hasFlybitSession = false
+  private var nextFlybitSessionCheck = Date.distantPast
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -139,7 +142,6 @@ final class CoreStore: ObservableObject {
   private let desktopNetworkKey = "nodex.desktop-network.v1"
   private var pollTask: Task<Void, Never>?
   private var autoUpdateTask: Task<Void, Never>?
-  private var flybitKeepAliveTask: Task<Void, Never>?
   private var toastTask: Task<Void, Never>?
   private let autoUpdateEnabledKey = "nodex.native.auto-update.enabled"
   private let autoUpdateIntervalKey = "nodex.native.auto-update.intervalHours"
@@ -205,18 +207,6 @@ final class CoreStore: ObservableObject {
     if memoryGuardTask == nil {
       memoryGuardTask = Task { [weak self] in
         await self?.memoryGuardLoop()
-      }
-    }
-    if flybitKeepAliveTask == nil {
-      flybitKeepAliveTask = Task { [weak self] in
-        // 每 30 分钟检查一次：Flybit 访问令牌快过期就提前续签，保持登录状态。
-        while !Task.isCancelled {
-          try? await Task.sleep(nanoseconds: 1_800_000_000_000)
-          guard !Task.isCancelled else { break }
-          // 账号模型必须在这里临时创建：它的 init 会读 CoreStore.shared，
-          // 若作为 CoreStore 的存储属性会在初始化时递归访问 shared 导致启动崩溃。
-          await FlybitAccountModel().keepAliveIfNeeded()
-        }
       }
     }
   }
@@ -290,6 +280,10 @@ final class CoreStore: ObservableObject {
     Task {
       await refreshSnapshot()
       await refreshTodayTrafficIfNeeded()
+      if Date() >= nextFlybitSessionCheck {
+        nextFlybitSessionCheck = Date().addingTimeInterval(10)
+        hasFlybitSession = loadAccountSession() != nil
+      }
     }
   }
 
@@ -2217,10 +2211,10 @@ final class CoreStore: ObservableObject {
   /// 读取原生保存的 Flybit 账号会话（或旧客户端已有会话），取账户当前订阅链接；失效时自动续签一次。
   private func fetchAccountSubscriptionURL() async throws -> (url: String, siteName: String?) {
     guard let session = loadAccountSession() else {
-      throw SubscriptionImportError(message: "未登录 Flybit 账号，无法更新账号订阅")
+      throw SubscriptionImportError(message: "Flybit 账号已掉线，无法更新这条订阅；请到「订阅 → Flybit 账号」重新登录（当前订阅仍可继续使用）")
     }
     var active = session
-    if let expires = Self.parseISO8601(active.expiresAt), expires.timeIntervalSinceNow <= 10 {
+    if let expires = Self.parseISO8601(active.expiresAt), expires.timeIntervalSinceNow <= 120 {
       active = try await refreshAccountSession(active)
     }
     do {
@@ -2289,6 +2283,11 @@ final class CoreStore: ObservableObject {
   }
 
   private func refreshAccountSession(_ active: StoredNativeAccountSession) async throws -> StoredNativeAccountSession {
+    // 另一条续签路径可能刚完成：存储里的令牌已变就直接采用，避免并发用同一个 refresh token 请求两次
+    // （部分服务器会因此吊销整个会话）。
+    if let latest = loadAccountSession(), latest.refreshToken != active.refreshToken || latest.accessToken != active.accessToken {
+      return latest
+    }
     do {
       let result = try await accountRequest(base: active.baseUrl, path: "/api/auth/refresh", body: ["refresh_token": active.refreshToken], token: nil)
       guard let dictionary = result as? [String: Any], let access = dictionary["access_token"] as? String, !access.isEmpty,
