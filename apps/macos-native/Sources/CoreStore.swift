@@ -1057,7 +1057,7 @@ final class CoreStore: ObservableObject {
         let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
         if stillRunningThis {
           let restarted = await applyImportedProfile(updated.id)
-          flash(restarted ? "订阅已更新，正在重连：\(updated.name)" : "订阅已更新，但重连未成功；请查看错误提示")
+          flash(restarted ? "订阅已更新并已重连：\(updated.name)" : "订阅已更新，但重连未成功；请查看错误提示")
         } else {
           flash("订阅已更新：\(updated.name)")
         }
