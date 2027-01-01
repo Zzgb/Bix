@@ -12,8 +12,6 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
       - name: 读取最新 Release
         id: release
         env:
@@ -39,24 +37,20 @@ jobs:
 
       - name: 更新 cask
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.release.outputs.version }}
           SHA: ${{ steps.sha.outputs.sha }}
         run: |
-          if grep -q "^  version \"$VERSION\"" Casks/bix.rb && grep -q "^  sha256 \"$SHA\"" Casks/bix.rb; then
+          file=$(gh api "repos/Zzgb/Bix/contents/Casks/bix.rb?ref=macos")
+          blob_sha=$(printf '%s' "$file" | jq -r '.sha')
+          content=$(printf '%s' "$file" | jq -r '.content' | base64 -d)
+          if printf '%s\n' "$content" | grep -q "^  version \"$VERSION\"" && printf '%s\n' "$content" | grep -q "^  sha256 \"$SHA\""; then
             echo "已是最新：$VERSION"
             exit 0
           fi
-          sed -i -E "s|^  version \".*\"|  version \"$VERSION\"|; s|^  sha256 \".*\"|  sha256 \"$SHA\"|" Casks/bix.rb
-
-      - name: 提交
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          if git diff --quiet; then
-            echo "无变更"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "bix $VERSION"
-          git push
+          updated=$(printf '%s\n' "$content" \
+            | sed -E "s|^  version \".*\"|  version \"$VERSION\"|; s|^  sha256 \".*\"|  sha256 \"$SHA\"|" \
+            | base64 | tr -d '\n')
+          gh api -X PUT repos/Zzgb/Bix/contents/Casks/bix.rb \
+            -f message="bix $VERSION" -f content="$updated" -f sha="$blob_sha" -f branch=macos >/dev/null
+          echo "已更新到 $VERSION"
