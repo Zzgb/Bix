@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -8,6 +9,8 @@ private final class StatisticsViewModel: ObservableObject {
   @Published var hoveredDateKey: String?
   /// 热力图显示的序列：both / download / upload。
   @Published var seriesFilter: String = "both"
+  /// 目标域名排行当前页（内核 1 基、每页 10 条）。
+  @Published var rankingPage: Int = 1
 }
 
 /// 流量统计区块（嵌入「日志与统计」页）：按当前配置展示日汇总、趋势和域名排行。
@@ -71,16 +74,18 @@ struct StatisticsContent: View {
       }
     }
     .onDisappear { store.clearStatisticsCache() }
-    .task(id: "\(isAllProfiles ? "all" : (effectiveProfileId ?? ""))-\(store.profiles.count)-\(model.days)-\(store.isInteractive)") {
+    .task(id: "\(isAllProfiles ? "all" : (effectiveProfileId ?? ""))-\(store.profiles.count)-\(model.days)-\(model.rankingPage)-\(store.isInteractive)") {
       guard store.isInteractive else { return }
       while !Task.isCancelled, store.isInteractive {
-        await store.refreshStatistics(days: model.days, profileId: effectiveProfileId, allProfiles: isAllProfiles)
+        await store.refreshStatistics(days: model.days, page: model.rankingPage, profileId: effectiveProfileId, allProfiles: isAllProfiles)
         do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
       }
     }
     .onChange(of: result?.retentionDays) { _, retention in
       if let retention, !dayOptions.contains(model.days) { model.days = min(retention, 7) }
     }
+    .onChange(of: model.days) { _, _ in model.rankingPage = 1 }
+    .onChange(of: model.selectedProfileId) { _, _ in model.rankingPage = 1 }
   }
 
   @ViewBuilder private var notices: some View {
@@ -134,7 +139,7 @@ struct StatisticsContent: View {
         NodexSectionTitle("流量趋势 · " + (model.days == 1 ? "今天" : "近 \(model.days) 天"))
         Spacer()
         if let retention = result?.retentionDays {
-          Text("本地保留 \(retention) 天 · 每 5 秒刷新").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
+          Text("本地保留 \(retention) 天").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
         }
       }
       if periodRows.isEmpty {
@@ -183,10 +188,6 @@ struct StatisticsContent: View {
           .font(.system(size: 11.5))
           .foregroundStyle(.primary.opacity(0.82))
           .monospacedDigit()
-      } else {
-        Text("悬停方格查看当日明细")
-          .font(.system(size: 11.5))
-          .foregroundStyle(.primary.opacity(0.58))
       }
       Spacer(minLength: 0)
     }
@@ -197,9 +198,6 @@ struct StatisticsContent: View {
     HStack(spacing: 10) {
       if model.seriesFilter != "upload" { rampLegend(color: .green, label: "下载") }
       if model.seriesFilter != "download" { rampLegend(color: .blue, label: "上传") }
-      if model.seriesFilter == "both" {
-        Text("每格左半下载 · 右半上传").font(.system(size: 10.5)).foregroundStyle(.primary.opacity(0.55))
-      }
     }
   }
 
@@ -430,7 +428,7 @@ struct StatisticsContent: View {
       HStack(alignment: .firstTextBaseline) {
         NodexSectionTitle("目标域名排行")
         Spacer()
-        Text("共 \(result?.breakdown?.total ?? rows.count) 项 · 不含网址路径").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
+        Text("共 \(rankingTotal) 项").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.68))
       }
       if rows.isEmpty {
         Text("所选区间内暂无域名流量明细。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
@@ -440,8 +438,18 @@ struct StatisticsContent: View {
             let rowTotal = (row.upload ?? 0) + (row.download ?? 0)
             VStack(alignment: .leading, spacing: 5) {
               HStack(spacing: 8) {
-                Text("\(index + 1)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary.opacity(0.62)).frame(width: 18, alignment: .leading)
-                Text(row.other == true ? "其他" : row.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+                Text("\((rankingPage - 1) * rankingPageSize + index + 1)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary.opacity(0.62)).frame(width: 18, alignment: .leading)
+                Text(row.other == true ? "其他" : row.name)
+                  .font(.system(size: 12.5, weight: .medium))
+                  .foregroundStyle(.primary)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+                  .textSelection(.enabled)
+                  .contextMenu {
+                    if row.other != true {
+                      Button("复制域名") { copyRankingName(row.name) }
+                    }
+                  }
                 if let label = row.label, !label.isEmpty {
                   Text(label).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.66)).lineLimit(1)
                 }
@@ -460,9 +468,33 @@ struct StatisticsContent: View {
             }
           }
         }
+        if rankingPageCount > 1 {
+          Divider().opacity(0.4)
+          HStack(spacing: 10) {
+            let first = (rankingPage - 1) * rankingPageSize + 1
+            let last = min(rankingTotal, first + rankingPageSize - 1)
+            Text("第 \(first)–\(last) 项").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).monospacedDigit()
+            Spacer()
+            Button("上一页") { model.rankingPage = max(1, rankingPage - 1) }
+              .buttonStyle(.bordered).controlSize(.small).disabled(rankingPage <= 1)
+            Text("第 \(rankingPage) / \(rankingPageCount) 页").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).monospacedDigit()
+            Button("下一页") { model.rankingPage = min(rankingPageCount, rankingPage + 1) }
+              .buttonStyle(.bordered).controlSize(.small).disabled(rankingPage >= rankingPageCount)
+          }
+        }
       }
     }
     .nodexCard()
+  }
+
+  private var rankingPageSize: Int { max(1, result?.breakdown?.pageSize ?? 10) }
+  private var rankingTotal: Int { result?.breakdown?.total ?? (result?.breakdown?.rows?.count ?? 0) }
+  private var rankingPage: Int { result?.breakdown?.page ?? model.rankingPage }
+  private var rankingPageCount: Int { max(1, Int(ceil(Double(rankingTotal) / Double(rankingPageSize)))) }
+
+  private func copyRankingName(_ name: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(name, forType: .string)
   }
 
   private func shortDate(_ date: String) -> String {
