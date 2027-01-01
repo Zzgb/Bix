@@ -2512,8 +2512,8 @@ final class CoreStore: ObservableObject {
     let groupList = isRunning ? groups : offlineProjectedGroups
     for group in groupList {
       for member in group.members ?? [] where (member.kind ?? "node") == "node" {
-        guard let name = member.name, let type = member.type, !type.isEmpty, result[name] == nil else { continue }
-        result[name] = type
+        guard let type = member.type, !type.isEmpty, result[member.name] == nil else { continue }
+        result[member.name] = type
       }
     }
     for node in offlinePreview?.nodes ?? [] where result[node.name] == nil && !node.type.isEmpty {
