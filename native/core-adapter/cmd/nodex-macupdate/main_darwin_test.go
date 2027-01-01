@@ -54,7 +54,7 @@ func TestAppLaunchHandshake(t *testing.T) {
 		}
 		script := "#!/bin/sh\n"
 		if ready {
-			script += "/usr/bin/notifyutil -p app.nodex.client.macos.ready.$NODEX_UPDATE_READY\n"
+			script += "/usr/bin/notifyutil -p io.github.zzgb.bix.ready.$NODEX_UPDATE_READY\n"
 		}
 		if err := os.WriteFile(filepath.Join(exe, "Probe"), []byte(script), 0700); err != nil {
 			t.Fatal(err)

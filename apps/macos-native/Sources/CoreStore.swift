@@ -315,7 +315,11 @@ final class CoreStore: ObservableObject {
   func clearStatisticsCache() { if statistics != nil { statistics = nil }; if statisticsError != nil { statisticsError = nil } }
 
   func setMenuPanelOpen(_ open: Bool) {
-    if isMenuPanelOpen != open { isMenuPanelOpen = open }
+    if isMenuPanelOpen != open {
+      isMenuPanelOpen = open
+      // 打开面板立即刷新一次快照，避免开关/状态显示陈旧值。
+      if open { Task { await refreshSnapshot() } }
+    }
   }
 
   private func refreshSnapshot() async {
@@ -465,7 +469,8 @@ final class CoreStore: ObservableObject {
   /// 运行中显示内核实际状态；停止时显示下次连接会应用的偏好。
   var desktopSystemProxyEnabled: Bool { isRunning ? (snapshot?.systemProxy ?? false) : systemProxyPreference }
   var desktopTunEnabled: Bool { isRunning ? (snapshot?.tun ?? false) : tunPreference }
-  var canToggleDesktopNetwork: Bool { !busy && !isChanging && snapshot != nil }
+  /// 断开状态也允许拨动：此时只记录偏好，连接时自动生效；仅在操作进行中或内核切换中禁用。
+  var canToggleDesktopNetwork: Bool { !busy && !isChanging }
 
   // MARK: - 文本
 

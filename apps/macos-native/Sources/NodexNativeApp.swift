@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import SwiftUI
 
 @main
@@ -32,6 +33,11 @@ final class NativeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   func applicationDidFinishLaunching(_ notification: Notification) {
     Self.shared = self
     if let applicationIcon { NSApp.applicationIconImage = applicationIcon }
+    // 应用内更新握手：更新助手经 open --env 注入随机 id，启动确认后回发，
+    // 助手据此保留新版（此前宿主从未回发，应用内更新会误判回滚）。
+    if let readyId = ProcessInfo.processInfo.environment["NODEX_UPDATE_READY"], !readyId.isEmpty {
+      notify_post("io.github.zzgb.bix.ready.\(readyId)")
+    }
     refreshLaunchServicesRegistration()
     buildMainMenu()
     NodexAppearance.apply(DisplayPreferences.shared.appearanceMode)
