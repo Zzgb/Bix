@@ -155,21 +155,6 @@ struct SettingsView: View {
     }
   }
 
-  private var menuDisplaySection: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      VStack(alignment: .leading, spacing: 14) {
-        SettingsToggleRow(title: "实时速率", isOn: $prefs.showRates)
-        SettingsToggleRow(title: "今日已用流量", isOn: $prefs.showTodayTraffic)
-        SettingsToggleRow(title: "订阅用量与到期", isOn: $prefs.showSubscriptionUsage)
-        SettingsToggleRow(title: "当前策略组与节点", isOn: $prefs.showPolicyGroup)
-        SettingsToggleRow(title: "活跃连接数", isOn: $prefs.showActiveConnections)
-        SettingsToggleRow(title: "本机代理端口", isOn: $prefs.showLocalPorts)
-        SettingsToggleRow(title: "内存与运行时长", isOn: $prefs.showMemoryRuntime)
-      }
-      .nodexCard()
-    }
-  }
-
   /// 浏览器自动化权限：只用于「为当前 App 或 URL 添加规则」读取当前标签页域名；拒绝后不再自动请求。
   private var browserAutomationCard: some View {
     VStack(alignment: .leading, spacing: 10) {

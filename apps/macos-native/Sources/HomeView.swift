@@ -43,14 +43,8 @@ struct HomeView: View {
 
       Divider().opacity(0.4)
 
-      // 出站模式与两个系统接管开关放在同一行，左右分区。
+      // 两个系统接管开关不常点，放左边；出站模式常切，放右边。
       HStack(alignment: .center, spacing: 16) {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("出站模式").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
-          HomeModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
-            .frame(width: 212)
-        }
-        Spacer(minLength: 12)
         HStack(spacing: 18) {
           CompactDesktopSwitch(
             title: "系统代理",
@@ -62,6 +56,12 @@ struct HomeView: View {
             isOn: Binding(get: { store.desktopTunEnabled }, set: { store.setTun($0) }),
             disabled: !store.canToggleDesktopNetwork
           )
+        }
+        Spacer(minLength: 12)
+        VStack(alignment: .leading, spacing: 6) {
+          Text("出站模式").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
+          HomeModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
+            .frame(width: 212)
         }
       }
       if store.showsTerminalCommand, let terminalCommand = store.terminalCommand {
