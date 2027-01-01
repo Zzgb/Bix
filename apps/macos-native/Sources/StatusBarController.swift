@@ -30,7 +30,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
       button.target = self
       button.action = #selector(togglePopover(_:))
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-      button.toolTip = "Bix — 越过边界，隐去来路"
       button.setAccessibilityLabel("Bix")
     }
     statusItem = item

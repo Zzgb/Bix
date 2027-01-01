@@ -280,6 +280,18 @@ enum NodexTheme {
 }
 
 /// 统一的页面骨架：大标题 + 说明文字 + 可滚动内容。顶部留白为隐藏标题栏区域让路。
+private struct PageScrollKey: EnvironmentKey {
+  static let defaultValue: (String) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+  /// 页面内滚动到指定 id（由 PageScaffold 注入）。
+  var pageScrollTo: (String) -> Void {
+    get { self[PageScrollKey.self] }
+    set { self[PageScrollKey.self] = newValue }
+  }
+}
+
 struct PageScaffold<Content: View>: View {
   let title: String
   var subtitle: String? = nil
@@ -307,13 +319,18 @@ struct PageScaffold<Content: View>: View {
       .padding(.top, 34)
       .padding(.bottom, 16)
 
-      ScrollView {
-        VStack(alignment: .leading, spacing: NodexTheme.sectionSpacing) {
-          content()
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: NodexTheme.sectionSpacing) {
+            content()
+          }
+          .padding(.horizontal, NodexTheme.pagePadding)
+          .padding(.bottom, 32)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, NodexTheme.pagePadding)
-        .padding(.bottom, 32)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.pageScrollTo) { id in
+          withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+        }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

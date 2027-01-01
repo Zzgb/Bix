@@ -41,6 +41,13 @@ final class CoreStore: ObservableObject {
   private let connectionPageSizeKey = "nodex.native.connections.page-size"
   private let resumeOnLaunchKey = "nodex.native.resume-on-launch"
   private var shouldResumeAfterRelaunch = false
+  /// 菜单栏活跃连接列表（只取最新 N 条）与按连接 id 的实时速率（字节/秒）。
+  @Published private(set) var menuConnections: [NativeConnectionRecord] = []
+  @Published private(set) var menuConnectionRates: [String: Int64] = [:]
+  private var menuConnectionSamples: [String: (bytes: Int64, at: Date)] = [:]
+  /// 从菜单跳转到首页时要定位高亮的连接；token 每次自增以便重复触发。
+  @Published private(set) var focusedConnectionId: String?
+  @Published private(set) var focusedConnectionToken = 0
   @Published private(set) var logs: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
@@ -1300,6 +1307,53 @@ final class CoreStore: ObservableObject {
 
   /// 读取完整连接明细。仅在「连接」页可见时按秒调用，主轮询仍保持 omitConnections 的轻量快照。
   /// 分页拉取活跃连接：内核只序列化当前页（20 条），首页只渲染这一页，避免完整连接列表每秒重绘与 JSON 编解码峰值。
+  /// 菜单栏活跃连接列表：按时间倒序取前 limit 条，并用相邻两次采样的累计字节差估算每条连接的实时速率。
+  func refreshMenuConnections(limit: Int) async {
+    guard isRunning else {
+      clearMenuConnections()
+      return
+    }
+    do {
+      let raw = try await vpn.request("core.connectionPage", [
+        "tab": "active", "sort": "time", "descending": true, "page": 1, "pageSize": max(1, min(limit, 100)),
+      ])
+      guard let dictionary = raw as? [String: Any] else { return }
+      let data = try JSONSerialization.data(withJSONObject: dictionary)
+      let decoded = try JSONDecoder().decode(NativeConnectionPage.self, from: data)
+      let rows = decoded.rows ?? []
+      let now = Date()
+      var rates: [String: Int64] = [:]
+      var samples: [String: (bytes: Int64, at: Date)] = [:]
+      for row in rows {
+        let bytes = (row.upload ?? 0) + (row.download ?? 0)
+        if let previous = menuConnectionSamples[row.id] {
+          let elapsed = now.timeIntervalSince(previous.at)
+          if elapsed >= 0.4 {
+            rates[row.id] = Int64(Double(max(0, bytes - previous.bytes)) / elapsed)
+          }
+        }
+        samples[row.id] = (bytes, now)
+      }
+      menuConnections = rows
+      menuConnectionRates = rates
+      menuConnectionSamples = samples
+    } catch {
+      // 菜单列表读取失败不影响主流程，下次轮询重试。
+    }
+  }
+
+  func clearMenuConnections() {
+    if !menuConnections.isEmpty { menuConnections = [] }
+    if !menuConnectionRates.isEmpty { menuConnectionRates = [:] }
+    menuConnectionSamples = [:]
+  }
+
+  /// 菜单里点某条连接：通知首页展开并定位高亮那一行。
+  func focusConnection(_ id: String) {
+    focusedConnectionId = id
+    focusedConnectionToken += 1
+  }
+
   func refreshConnections(page: Int? = nil) async {
     if let page { connectionsPage = max(0, page) }
     let requestedPage = connectionsPage

@@ -3,6 +3,7 @@ import SwiftUI
 /// 首页内嵌的活跃连接胶囊：默认收起只显示“活跃连接 + 连接数”，点击展开显示分页明细。
 struct ConnectionsSection: View {
   @EnvironmentObject private var store: CoreStore
+  @Environment(\.pageScrollTo) private var scrollTo
   @StateObject private var model = ConnectionsViewModel()
 
   private var activeCount: Int {
@@ -72,6 +73,22 @@ struct ConnectionsSection: View {
     .overlay(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
     .clipShape(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous))
     .onDisappear { store.clearConnectionsCache() }
+    .onChange(of: store.focusedConnectionToken) { _, _ in
+      guard let id = store.focusedConnectionId else { return }
+      withAnimation(.easeInOut(duration: 0.2)) { model.expanded = true }
+      Task { @MainActor in
+        // 菜单列表按时间倒序取最新几条，目标连接通常就在第一页；等列表刷新出来再定位。
+        store.setConnectionsPage(0)
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        model.flashId = id
+        scrollTo("conn-\(id)")
+        for step in [0.30, 0.08, 0.30, 0.08, 0.22] {
+          model.flashOpacity = step
+          try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        model.flashOpacity = 0
+      }
+    }
     .task(id: "\(model.expanded)-\(store.isRunning)-\(store.isInteractive)") {
       guard model.expanded, store.isInteractive, store.isRunning else { return }
       while !Task.isCancelled, store.isInteractive, store.isRunning, model.expanded {
@@ -111,6 +128,12 @@ struct ConnectionsSection: View {
     VStack(spacing: 0) {
       ForEach(Array(store.connections.enumerated()), id: \.element.id) { index, row in
         ConnectionRow(record: row, busy: store.busy, ruleAction: { store.requestRuleAdd(for: row) }, closeAction: { store.closeConnection(row.id) })
+          .id("conn-\(row.id)")
+          .background(
+            Color.accentColor
+              .opacity(model.flashId == row.id ? model.flashOpacity : 0)
+              .animation(.easeInOut(duration: 0.28), value: model.flashOpacity)
+          )
         if index < store.connections.count - 1 {
           Divider().opacity(0.4).padding(.horizontal, 14)
         }
@@ -137,6 +160,9 @@ struct ConnectionsSection: View {
 
 private final class ConnectionsViewModel: ObservableObject {
   @Published var expanded = false
+  /// 从菜单跳转过来要高亮的连接 id 与当前闪烁透明度。
+  @Published var flashId: String?
+  @Published var flashOpacity: Double = 0
 }
 
 private struct ConnectionRow: View {

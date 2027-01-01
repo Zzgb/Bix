@@ -134,7 +134,28 @@ struct SettingsView: View {
           SettingsToggleRow(title: "今日流量", isOn: $prefs.showTodayTraffic)
           SettingsToggleRow(title: "订阅流量与到期", isOn: $prefs.showSubscriptionUsage)
           SettingsToggleRow(title: "当前策略", isOn: $prefs.showPolicyGroup)
-          SettingsToggleRow(title: "活跃连接数", isOn: $prefs.showActiveConnections)
+          HStack(alignment: .center, spacing: 14) {
+            Text("活跃连接").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+            Spacer(minLength: 12)
+            Picker("活跃连接", selection: $prefs.menuConnectionsMode) {
+              Text("关闭").tag("off")
+              Text("活跃连接数").tag("count")
+              Text("活跃连接列表").tag("list")
+            }
+            .labelsHidden().pickerStyle(.menu).frame(width: 132).controlSize(.small)
+          }
+          if prefs.menuConnectionsMode == "list" {
+            HStack(alignment: .center, spacing: 14) {
+              Text("列表条数").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+              Spacer(minLength: 12)
+              Picker("列表条数", selection: $prefs.menuConnectionsCount) {
+                Text("1 条").tag(1)
+                Text("3 条").tag(3)
+                Text("5 条").tag(5)
+              }
+              .labelsHidden().pickerStyle(.segmented).frame(width: 172).controlSize(.small)
+            }
+          }
           SettingsToggleRow(title: "本地端口", isOn: $prefs.showLocalPorts)
           SettingsToggleRow(title: "内存与运行时间", isOn: $prefs.showMemoryRuntime)
         }

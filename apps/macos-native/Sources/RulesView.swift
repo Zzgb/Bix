@@ -98,6 +98,16 @@ struct RulesView: View {
     guard store.isRunning, store.liveRuleHits.count == effectiveRules.count else { return [:] }
     return Dictionary(uniqueKeysWithValues: store.liveRuleHits.map { ($0.index, $0) })
   }
+  /// 启用的自定义规则按列表顺序排在最终规则最前面，其在最终规则里的序号就是命中索引。
+  private var customRuleIndex: [String: Int] {
+    var map: [String: Int] = [:]
+    var index = 0
+    for rule in store.activeCustomRules where rule.enabled && !rule.value.trimmingCharacters(in: .whitespaces).isEmpty {
+      map[rule.id] = index
+      index += 1
+    }
+    return map
+  }
   private var normalizedQuery: String { model.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
   private var customRules: [NativeCustomRule] {
@@ -345,6 +355,7 @@ struct RulesView: View {
           ForEach(Array(customRules.enumerated()), id: \.element.id) { position, rule in
             CustomRuleRow(
               rule: rule,
+              hits: customRuleIndex[rule.id].flatMap { hitsByIndex[$0]?.hits },
               canMoveUp: position > 0,
               canMoveDown: position < customRules.count - 1,
               busy: store.busy || store.autoUpdateRunning,
@@ -447,6 +458,7 @@ private struct RulesTabCapsule: View {
 
 private struct CustomRuleRow: View {
   let rule: NativeCustomRule
+  let hits: String?
   let canMoveUp: Bool
   let canMoveDown: Bool
   let busy: Bool
@@ -470,6 +482,13 @@ private struct CustomRuleRow: View {
         Text("→ \(rule.target)\(rule.noResolve == true ? " · no-resolve" : "")").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1)
       }
       Spacer(minLength: 8)
+      if let hits {
+        Text("命中 \(hits)")
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(.primary.opacity(0.78))
+          .monospacedDigit()
+          .frame(minWidth: 64, alignment: .trailing)
+      }
       HStack(spacing: 5) {
         Button(action: upAction) { Image(systemName: "arrow.up") }.buttonStyle(.bordered).controlSize(.small).disabled(busy || !canMoveUp).accessibilityLabel("上移规则").help("上移")
         Button(action: downAction) { Image(systemName: "arrow.down") }.buttonStyle(.bordered).controlSize(.small).disabled(busy || !canMoveDown).accessibilityLabel("下移规则").help("下移")

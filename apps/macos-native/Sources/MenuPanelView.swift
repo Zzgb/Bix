@@ -12,6 +12,8 @@ enum NodeSidePage {
 @MainActor
 final class MenuPanelLayout: ObservableObject {
   @Published var mainHeight: CGFloat = 540
+  /// 面板高度上限：跟随"没有连接列表时"的当前高度，列表出现后不再长高，改为面板内滚动。
+  @Published var heightCap: CGFloat = 0
   @Published var cascadeHeight: CGFloat = 420
   @Published var nodePanelOpen = false
   @Published var airportId: String?
@@ -70,13 +72,16 @@ struct MenuPanelView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      MainMenuContent(layout: layout, closePopover: closePopover)
-        .frame(width: 360)
-        .background(
-          GeometryReader { proxy in
-            Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
-          }
-        )
+      ScrollView(.vertical, showsIndicators: true) {
+        MainMenuContent(layout: layout, closePopover: closePopover)
+          .frame(width: 360)
+          .background(
+            GeometryReader { proxy in
+              Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
+            }
+          )
+      }
+      .frame(width: 360, height: layout.mainHeight)
       if layout.nodePanelOpen {
         Rectangle()
           .fill(NodexTheme.sidebarDivider)
@@ -107,7 +112,10 @@ struct MenuPanelView: View {
     .animation(.easeInOut(duration: 0.2), value: store.toast)
     .onPreferenceChange(MainMenuHeightKey.self) { height in
       guard height > 80 else { return }
-      let clamped = min(max(height.rounded(), 120), 780)
+      let natural = height.rounded()
+      if prefs.menuConnectionsMode != "list" { layout.heightCap = natural }
+      let cap = layout.heightCap > 0 ? layout.heightCap : 780
+      let clamped = min(max(natural, 120), max(320, min(cap, 780)))
       if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
     }
     .onChange(of: cascadeSignature) { _, _ in syncCascadeHeight() }
@@ -135,6 +143,7 @@ private struct MainMenuContent: View {
       VStack(spacing: 10) {
         notices
         if prefs.hasAnyOverview { overviewCapsule }
+        if prefs.menuConnectionsMode == "list" { connectionsCapsule }
         actions
       }
       .padding(.horizontal, 12)
@@ -191,7 +200,7 @@ private struct MainMenuContent: View {
       if prefs.showPolicyGroup {
         InfoRow(symbol: "slider.horizontal.3", title: "当前策略", value: store.policyGroupText)
       }
-      if prefs.showActiveConnections {
+      if prefs.menuConnectionsMode == "count" {
         InfoRow(symbol: "link", title: "活跃连接数", value: store.activeConnectionsText)
       }
       if prefs.showLocalPorts {
@@ -212,6 +221,85 @@ private struct MainMenuContent: View {
             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
         )
     )
+  }
+
+  /// 活跃连接列表：独立胶囊，每行显示目标 URL、实时速率与命中规则，点击跳到首页对应连接行。
+  @ViewBuilder private var connectionsCapsule: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        Image(systemName: "link.circle.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+        Text("活跃连接").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
+        Spacer(minLength: 0)
+      }
+      if store.menuConnections.isEmpty {
+        Text(store.isRunning ? "当前没有活跃连接" : "连接后显示活跃连接")
+          .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.62))
+      } else {
+        VStack(spacing: 3) {
+          ForEach(store.menuConnections) { row in
+            Button {
+              store.focusConnection(row.id)
+              closePopover()
+              NativeAppDelegate.shared?.showMainWindow()
+            } label: {
+              HStack(spacing: 8) {
+                Text(menuConnectionTitle(row))
+                  .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary)
+                  .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(menuConnectionRateText(row))
+                  .font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary.opacity(0.86)).monospacedDigit()
+                Text(menuConnectionRuleText(row))
+                  .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.accentColor)
+                  .lineLimit(1)
+              }
+              .padding(.horizontal, 8).padding(.vertical, 5)
+              .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(NodexTheme.subtleFill))
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("在首页定位这条连接")
+          }
+        }
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      RoundedRectangle(cornerRadius: 22, style: .continuous)
+        .fill(Color(nsColor: .controlBackgroundColor))
+        .overlay(
+          RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+    )
+    .task(id: "\(prefs.menuConnectionsCount)-\(store.isMenuPanelOpen)-\(store.isRunning)") {
+      guard store.isMenuPanelOpen, store.isRunning else { return }
+      while !Task.isCancelled, store.isMenuPanelOpen, store.isRunning {
+        await store.refreshMenuConnections(limit: prefs.menuConnectionsCount)
+        do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { break }
+      }
+    }
+    .onDisappear { store.clearMenuConnections() }
+  }
+
+  /// 目标 URL：优先内核给出的目标域名；拿不到域名（直连 IP 等）时只能显示地址。
+  private func menuConnectionTitle(_ row: NativeConnectionRecord) -> String {
+    if let host = row.destinationHost, !host.isEmpty { return host }
+    if let destination = row.destination, !destination.isEmpty { return destination }
+    if let address = row.destinationAddress, !address.isEmpty { return address }
+    return "未知目标"
+  }
+
+  private func menuConnectionRateText(_ row: NativeConnectionRecord) -> String {
+    guard let rate = store.menuConnectionRates[row.id] else { return "—" }
+    return nodexBytes(rate, suffix: "/s")
+  }
+
+  private func menuConnectionRuleText(_ row: NativeConnectionRecord) -> String {
+    guard let rule = row.rule, !rule.isEmpty else { return "—" }
+    return rule
   }
 
   private var actions: some View {
@@ -586,8 +674,10 @@ private struct InfoRow: View {
         .foregroundStyle(.primary)
         .monospacedDigit()
         .multilineTextAlignment(.trailing)
-        .fixedSize(horizontal: false, vertical: true)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
     }
+    .frame(height: 20)
     .accessibilityElement(children: .combine)
   }
 }

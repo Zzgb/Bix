@@ -23,7 +23,10 @@ final class DisplayPreferences: ObservableObject {
   @Published var showTodayTraffic: Bool { didSet { save("showTodayTraffic", showTodayTraffic) } }
   @Published var showSubscriptionUsage: Bool { didSet { save("showSubscriptionUsage", showSubscriptionUsage) } }
   @Published var showPolicyGroup: Bool { didSet { save("showPolicyGroup", showPolicyGroup) } }
-  @Published var showActiveConnections: Bool { didSet { save("showActiveConnections", showActiveConnections) } }
+  /// 菜单栏活跃连接的显示方式：off（关闭）/ count（活跃连接数）/ list（活跃连接列表）。
+  @Published var menuConnectionsMode: String { didSet { save("menuConnectionsMode", menuConnectionsMode) } }
+  /// 活跃连接列表显示条数：1 / 3 / 5。
+  @Published var menuConnectionsCount: Int { didSet { save("menuConnectionsCount", menuConnectionsCount) } }
   @Published var showLocalPorts: Bool { didSet { save("showLocalPorts", showLocalPorts) } }
   @Published var showMemoryRuntime: Bool { didSet { save("showMemoryRuntime", showMemoryRuntime) } }
   @Published var showQuickSwitches: Bool { didSet { save("showQuickSwitches", showQuickSwitches) } }
@@ -41,7 +44,14 @@ final class DisplayPreferences: ObservableObject {
     showTodayTraffic = Self.load(defaults, "showTodayTraffic")
     showSubscriptionUsage = Self.load(defaults, "showSubscriptionUsage")
     showPolicyGroup = Self.load(defaults, "showPolicyGroup")
-    showActiveConnections = Self.load(defaults, "showActiveConnections")
+    if let savedMode = defaults.string(forKey: Self.prefix + "menuConnectionsMode"), ["off", "count", "list"].contains(savedMode) {
+      menuConnectionsMode = savedMode
+    } else {
+      // 旧版本只有「活跃连接数」开关，按它迁移。
+      menuConnectionsMode = Self.load(defaults, "showActiveConnections") ? "count" : "off"
+    }
+    let savedCount = defaults.integer(forKey: Self.prefix + "menuConnectionsCount")
+    menuConnectionsCount = [1, 3, 5].contains(savedCount) ? savedCount : 3
     showLocalPorts = Self.load(defaults, "showLocalPorts")
     showMemoryRuntime = Self.load(defaults, "showMemoryRuntime")
     showQuickSwitches = Self.load(defaults, "showQuickSwitches")
@@ -69,8 +79,12 @@ final class DisplayPreferences: ObservableObject {
     defaults.set(value, forKey: Self.prefix + name)
   }
 
+  private func save(_ name: String, _ value: Int) {
+    defaults.set(value, forKey: Self.prefix + name)
+  }
+
   var hasAnyOverview: Bool {
     showRates || showTodayTraffic || showSubscriptionUsage || showPolicyGroup
-      || showActiveConnections || showLocalPorts || showMemoryRuntime
+      || menuConnectionsMode != "off" || showLocalPorts || showMemoryRuntime
   }
 }
