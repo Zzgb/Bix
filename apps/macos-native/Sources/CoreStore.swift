@@ -549,7 +549,7 @@ final class CoreStore: ObservableObject {
   }
 
   @discardableResult
-  private func startCore(profile: NativeStoredProfile?, switching: Bool) async -> Bool {
+  private func startCore(profile: NativeStoredProfile?, switching: Bool, ruleHotOnly: Bool = false) async -> Bool {
     guard let profile else {
       flash("请先在主窗口中导入或选择配置")
       return false
@@ -562,6 +562,7 @@ final class CoreStore: ObservableObject {
     defer { busy = false }
     do {
       let switchingRunning = switching && (isRunning || isChanging)
+      let hotRule = ruleHotOnly && switchingRunning && isRunning && !isChanging
       let ruleConfig = NativeCustomRuleConfig.applying(customRules: customRulesByProfile[profile.id] ?? [], to: profile.config)
       let chainCompiled = NativeProxyChainCompiler.compile(
         chains: proxyChainsByProfile[profile.id] ?? [], ownerProfileId: profile.id,
@@ -573,30 +574,54 @@ final class CoreStore: ObservableObject {
         "config": effectiveConfig,
         "revision": profile.revision,
         "profileId": profile.id,
-        "confirmReconnect": switchingRunning,
       ]
       let savedSelections = offlineSelections[profile.id] ?? [:]
       if !savedSelections.isEmpty { payload["selections"] = savedSelections }
       let disabledIndices = Array(disabledRulesByProfile[profile.id] ?? []).sorted()
       if !disabledIndices.isEmpty { payload["disabledRuleIndices"] = disabledIndices }
-      if switchingRunning { payload["switchProfile"] = true }
-      do {
-        _ = try await vpn.start(payload)
-      } catch {
-        // 若旧的停用序号与当前最终规则不再对齐（例如订阅规则顺序变化），清空本机停用记录后重试一次。
-        let message = describe(error)
-        if !disabledIndices.isEmpty, message.contains("规则") || message.contains("rule") {
-          disabledRulesByProfile.removeValue(forKey: profile.id)
-          persistDisabledRules()
-          payload.removeValue(forKey: "disabledRuleIndices")
+      if hotRule {
+        // 仅规则变化：让内核走 refreshRoutingLocked 原地替换规则集，保留监听与现有 TCP 连接。
+        payload["refreshRevision"] = snapshot?.revision ?? profile.revision
+      } else if switchingRunning {
+        payload["confirmReconnect"] = true
+        payload["switchProfile"] = true
+      }
+      var didFallbackToFullSwitch = false
+      // 若旧的停用序号与当前最终规则不再对齐（例如订阅规则顺序变化），清空本机停用记录后重试一次。
+      func sendStart(_ payload: [String: Any], allowDisabledRetry: Bool) async throws {
+        do {
           _ = try await vpn.start(payload)
-        } else {
-          throw error
+        } catch {
+          let message = describe(error)
+          if !allowDisabledRetry, !disabledIndices.isEmpty, message.contains("规则") || message.contains("rule") {
+            disabledRulesByProfile.removeValue(forKey: profile.id)
+            persistDisabledRules()
+            var retry = payload
+            retry.removeValue(forKey: "disabledRuleIndices")
+            _ = try await vpn.start(retry)
+          } else {
+            throw error
+          }
         }
+      }
+      do {
+        try await sendStart(payload, allowDisabledRetry: false)
+      } catch {
+        guard hotRule, !didFallbackToFullSwitch else { throw error }
+        // 规则热更新不可用（例如同时有其它配置差异）时，回退到完整热切换，避免规则未生效。
+        didFallbackToFullSwitch = true
+        payload.removeValue(forKey: "refreshRevision")
+        payload["confirmReconnect"] = true
+        payload["switchProfile"] = true
+        try await sendStart(payload, allowDisabledRetry: true)
       }
       await refreshSnapshot()
       trafficFetchedAt = nil
-      await applyDesktopNetworkPreferences()
+      if hotRule, !didFallbackToFullSwitch {
+        await refreshRules()
+      } else {
+        await applyDesktopNetworkPreferences()
+      }
       return isRunning && snapshot?.profileId == profile.id
     } catch {
       flash("启动失败：\(describe(error))")
@@ -1637,7 +1662,7 @@ final class CoreStore: ObservableObject {
     persistDisabledRules()
     flash(message)
     if isRunning, let profile = activeProfile {
-      Task { await startCore(profile: profile, switching: true) }
+      Task { await startCore(profile: profile, switching: true, ruleHotOnly: true) }
     }
   }
 
