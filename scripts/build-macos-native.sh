@@ -134,10 +134,16 @@ mkdir -p "$helper_dir"
 (
   cd "$root/native/core-adapter"
   go build -trimpath -ldflags='-s -w' -o "$helper_dir/nodex-mactun" ./cmd/nodex-mactun
-  go build -trimpath -ldflags='-s -w' -o "$helper_dir/nodex-updater" ./cmd/nodex-macupdate
+  # 应用内更新安装助手暂未接入 UI（设置页仅检查更新 + 打开发布页），默认不构建/不进包；
+  # 将来接入时设 BIX_ENABLE_UPDATE_HELPER=1 恢复构建与签名。
+  if [[ "${BIX_ENABLE_UPDATE_HELPER:-0}" == "1" ]]; then
+    go build -trimpath -ldflags='-s -w' -o "$helper_dir/nodex-updater" ./cmd/nodex-macupdate
+  fi
 )
 install -m 755 "$helper_dir/nodex-mactun" "$app_dir/Contents/MacOS/nodex-mactun"
-install -m 755 "$helper_dir/nodex-updater" "$app_dir/Contents/MacOS/nodex-updater"
+if [[ "${BIX_ENABLE_UPDATE_HELPER:-0}" == "1" ]]; then
+  install -m 755 "$helper_dir/nodex-updater" "$app_dir/Contents/MacOS/nodex-updater"
+fi
 
 helper_revision="$(tr -d '\r\n' < "$root/native/core-adapter/internal/mactun/revision")"
 helper_identifier="${bundle_id}.mactun.v${helper_revision}"
@@ -145,13 +151,17 @@ echo '==> 使用本地/CI 证书签名'
 security unlock-keychain -p "$(cat "$sign_pass_file")" "$sign_keychain" >/dev/null
 codesign --force --sign "$sign_identity" --keychain "$sign_keychain" --timestamp=none \
   --identifier "$helper_identifier" "$app_dir/Contents/MacOS/nodex-mactun"
-codesign --force --sign "$sign_identity" --keychain "$sign_keychain" --timestamp=none \
-  --identifier "${bundle_id}.updater" "$app_dir/Contents/MacOS/nodex-updater"
+if [[ "${BIX_ENABLE_UPDATE_HELPER:-0}" == "1" ]]; then
+  codesign --force --sign "$sign_identity" --keychain "$sign_keychain" --timestamp=none \
+    --identifier "${bundle_id}.updater" "$app_dir/Contents/MacOS/nodex-updater"
+fi
 codesign --force --sign "$sign_identity" --keychain "$sign_keychain" --timestamp=none "$app_dir"
 codesign --verify --strict --deep "$app_dir"
 codesign --verify --strict -R="identifier \"$bundle_id\" and certificate leaf = H\"$sign_identity\"" "$app_dir"
 codesign --verify --strict -R="identifier \"$helper_identifier\" and certificate leaf = H\"$sign_identity\"" "$app_dir/Contents/MacOS/nodex-mactun"
-codesign --verify --strict -R="identifier \"${bundle_id}.updater\" and certificate leaf = H\"$sign_identity\"" "$app_dir/Contents/MacOS/nodex-updater"
+if [[ "${BIX_ENABLE_UPDATE_HELPER:-0}" == "1" ]]; then
+  codesign --verify --strict -R="identifier \"${bundle_id}.updater\" and certificate leaf = H\"$sign_identity\"" "$app_dir/Contents/MacOS/nodex-updater"
+fi
 echo "签名校验通过：$sign_identity"
 
 echo '==> 打包 Bix DMG'
