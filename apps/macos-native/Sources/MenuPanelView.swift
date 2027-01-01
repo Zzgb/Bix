@@ -178,11 +178,11 @@ private struct MainMenuContent: View {
       .padding(.horizontal, 10)
       .padding(.vertical, 7)
       .background(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
           .fill(Color(nsColor: .controlBackgroundColor))
       )
       .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
           .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
       )
     }

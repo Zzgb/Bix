@@ -395,7 +395,7 @@ final class FlybitAccountModel: ObservableObject {
 
   private func authorizedRequest(path: String, method: String? = nil, body: [String: Any]? = nil) async throws -> Any {
     guard var active = currentStoredSession() else { throw FlybitAccountError(message: "请先登录 Flybit 账号") }
-    if let expires = Self.parseDate(active.expiresAt), expires.timeIntervalSinceNow <= 10 {
+    if let expires = Self.parseDate(active.expiresAt), expires.timeIntervalSinceNow <= 120 {
       active = try await refreshSession(active)
     }
     do {
@@ -409,6 +409,13 @@ final class FlybitAccountModel: ObservableObject {
       let refreshed = try await refreshSession(active)
       return try await apiRequest(base: refreshed.baseUrl, path: path, method: method, body: body, token: refreshed.accessToken)
     }
+  }
+
+  /// 定时保活：存储里有会话且访问令牌快过期时提前续签，避免长时间不操作后服务端把会话回收。
+  func keepAliveIfNeeded(within seconds: TimeInterval = 1800) async {
+    guard let active = currentStoredSession() else { return }
+    guard let expires = Self.parseDate(active.expiresAt), expires.timeIntervalSinceNow <= seconds else { return }
+    _ = try? await refreshSession(active)
   }
 
   /// 进行中的续签任务：并发调用共享同一个结果，避免两个任务同时携带同一个 refresh token

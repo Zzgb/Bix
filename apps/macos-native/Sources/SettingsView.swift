@@ -140,7 +140,7 @@ struct SettingsView: View {
               Text("活跃连接数").tag("count")
               Text("活跃连接列表").tag("list")
             }
-            .labelsHidden().pickerStyle(.menu).frame(width: 132).controlSize(.small)
+            .labelsHidden().pickerStyle(.menu).controlSize(.small)
           }
           if prefs.menuConnectionsMode == "list" {
             SettingsRow(title: "列表条数") {
@@ -149,7 +149,7 @@ struct SettingsView: View {
                 Text("3 条").tag(3)
                 Text("5 条").tag(5)
               }
-              .labelsHidden().pickerStyle(.segmented).frame(width: 172).controlSize(.small)
+              .labelsHidden().pickerStyle(.segmented).controlSize(.small)
             }
           }
           SettingsToggleRow(title: "本地端口", isOn: $prefs.showLocalPorts)
@@ -191,7 +191,7 @@ struct SettingsView: View {
         Picker("浏览器", selection: $model.browserBundle) {
           ForEach(model.installedBrowsers) { browser in Text(browser.name).tag(browser.bundleId) }
         }
-        .labelsHidden().pickerStyle(.menu).frame(width: 150)
+        .labelsHidden().pickerStyle(.menu)
         Button("请求授权 / 重新授权") { store.requestBrowserAutomation(bundleId: model.browserBundle) }.buttonStyle(.bordered)
         Button("打开系统设置") {
           if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
@@ -233,7 +233,6 @@ struct SettingsView: View {
           }
           .labelsHidden()
           .pickerStyle(.menu)
-          .frame(width: 140)
           .disabled(store.autoUpdateRunning || !store.autoUpdateEnabled)
         }
         Divider().opacity(0.4)
@@ -300,7 +299,7 @@ struct SettingsView: View {
             Text("5 条").tag(5)
             Text("10 条").tag(10)
           }
-          .pickerStyle(.segmented).labelsHidden().frame(width: 156)
+          .pickerStyle(.segmented).labelsHidden()
         }
         Divider().opacity(0.4)
         SettingsRow(title: "统计记录保存时长") {
@@ -310,7 +309,7 @@ struct SettingsView: View {
               Text("\(store.trafficRetentionDays) 天").tag(store.trafficRetentionDays)
             }
           }
-          .labelsHidden().pickerStyle(.menu).frame(width: 130).disabled(store.busy)
+          .labelsHidden().pickerStyle(.menu).disabled(store.busy)
         }
         Divider().opacity(0.4)
         SettingsRow(title: "数据清理") {
@@ -340,7 +339,7 @@ struct SettingsView: View {
             Text("浅色").tag("light")
             Text("深色").tag("dark")
           }
-          .pickerStyle(.segmented).labelsHidden().frame(width: 230)
+          .pickerStyle(.segmented).labelsHidden()
         }
         Divider().opacity(0.4)
         SettingsToggleRow(title: "主窗口隐藏时隐藏 Dock 图标", isOn: $prefs.hideDockIconWhenWindowHidden)
@@ -383,7 +382,7 @@ struct SettingsView: View {
               Text(hours == 24 ? "每 24 小时（默认）" : "每 \(hours) 小时").tag(hours)
             }
           }
-          .labelsHidden().pickerStyle(.menu).frame(width: 158)
+          .labelsHidden().pickerStyle(.menu)
         }
       }
       if let status = updateChecker.status {
