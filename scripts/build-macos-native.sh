@@ -5,7 +5,10 @@ set -euo pipefail
 # CI 由 .github/workflows/build-macos.yml 注入签名 env；本地开发请运行 scripts/build-macos-local.sh。
 usage() {
   cat <<'EOF'
-用法：bash scripts/build-macos-native.sh [--arch arm64|amd64]
+用法：bash scripts/build-macos-native.sh [--arch arm64|amd64] [--release]
+选项：
+  --release   发布构建：打包后把 Casks/bix.rb 的 version 与 sha256 同步为本次构建结果；
+              不加则为测试构建，不改动 cask
 环境变量：
   NODEX_NATIVE_SIGN_IDENTITY                 代码签名证书 SHA-1 指纹（40 位十六进制）
   NODEX_NATIVE_SIGN_KEYCHAIN                 已导入该证书与私钥的钥匙串路径
@@ -15,9 +18,11 @@ EOF
 }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 arch=arm64
+release=0
 while (($#)); do
   case "$1" in
     --arch) [[ $# -ge 2 ]] || fail '请提供架构：arm64 或 amd64'; case "$2" in arm64|amd64) arch="$2" ;; *) fail '支持的架构为 arm64 或 amd64' ;; esac; shift 2 ;;
+    --release) release=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -177,12 +182,16 @@ TMPDIR=/private/tmp hdiutil create -srcfolder "$payload_dir" -format UDZO -volna
 rm -rf -- "$payload_dir"
 printf '%s\n' "$final"
 
-# 同步 Homebrew cask：版本号与本次 DMG 的校验和。
+# 发布构建（--release）同步 Homebrew cask 的版本号与本次 DMG 的校验和；
 # cask 只有在这个 DMG 发布到 GitHub Release 之后才能提交并推送，否则 brew 用户会校验失败。
+# 测试构建不动 cask，避免把未发布的校验和误推上去。
 cask_file="$root/Casks/bix.rb"
-if [[ -f "$cask_file" ]]; then
+if [[ "$release" == "1" ]]; then
+  [[ -f "$cask_file" ]] || fail "未找到 $cask_file，无法同步 cask"
   dmg_sha="$(shasum -a 256 "$final" | awk '{print $1}')"
   sed -i '' -E "s|^  version \".*\"|  version \"$marketing_version\"|; s|^  sha256 \".*\"|  sha256 \"$dmg_sha\"|" "$cask_file"
   echo "==> 已同步 Casks/bix.rb：version $marketing_version，sha256 $dmg_sha"
   echo "    注意：只有把这个 DMG 发布到 GitHub Release 之后，才能提交并推送 cask"
+else
+  echo "==> 测试构建：未同步 Casks/bix.rb（发布构建请加 --release）"
 fi
