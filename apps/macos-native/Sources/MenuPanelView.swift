@@ -180,19 +180,19 @@ private struct MainMenuContent: View {
   private var overviewCapsule: some View {
     VStack(alignment: .leading, spacing: 8) {
       if prefs.showRates {
-        InfoRow(symbol: "arrow.up.arrow.down", title: "网络速率", value: store.rateSummaryText)
+        InfoRow(symbol: "arrow.up.arrow.down", title: "实时速率", value: store.rateSummaryText)
       }
       if prefs.showTodayTraffic {
         InfoRow(symbol: "chart.bar.fill", title: "今日流量", value: store.todayTrafficText)
       }
       if prefs.showSubscriptionUsage {
-        InfoRow(symbol: "creditcard.fill", title: "订阅流量", value: store.subscriptionUsageText)
+        InfoRow(symbol: "creditcard.fill", title: "订阅流量与到期", value: store.subscriptionUsageText)
       }
       if prefs.showPolicyGroup {
         InfoRow(symbol: "slider.horizontal.3", title: "当前策略", value: store.policyGroupText)
       }
       if prefs.showActiveConnections {
-        InfoRow(symbol: "link", title: "连接数", value: store.activeConnectionsText)
+        InfoRow(symbol: "link", title: "活跃连接数", value: store.activeConnectionsText)
       }
       if prefs.showLocalPorts {
         InfoRow(symbol: "number", title: "本地端口", value: store.localPortsText)
@@ -225,7 +225,7 @@ private struct MainMenuContent: View {
         layout.toggleNodePanel(activeProfileId: store.activeProfileId)
       }
       if prefs.showQuickAddRule {
-        PanelActionRow(symbol: "plus.circle", title: "添加规则…", detail: "从当前应用或浏览器域名预填") {
+        PanelActionRow(symbol: "plus.circle", title: "为当前 App 或 URL 添加规则", detail: nil) {
           store.requestQuickAddRule()
           closePopover()
           NativeAppDelegate.shared?.showMainWindow()
