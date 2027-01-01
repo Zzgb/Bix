@@ -399,11 +399,6 @@ struct SettingsView: View {
       AboutRow(title: "客户端", value: "Bix · 越过边界，隐去来路")
       AboutRow(title: "版本", value: versionText)
       AboutRow(title: "内核", value: store.snapshot?.coreVersion ?? "未获取")
-      AboutRow(title: "当前订阅", value: store.airportName)
-      Text("纯 Swift 原生界面，直接连接内置 Go 内核；不含抓包功能。")
-        .font(.system(size: 11.5))
-        .foregroundStyle(.primary.opacity(0.72))
-        .padding(.top, 2)
       Divider().opacity(0.4).padding(.vertical, 4)
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
