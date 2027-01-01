@@ -401,14 +401,12 @@ struct SettingsView: View {
       AboutRow(title: "内核", value: store.snapshot?.coreVersion ?? "未获取")
       Divider().opacity(0.4).padding(.vertical, 4)
       HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/Bix") 的 Release 判断是否有新版本 · 安装方式：\(updateChecker.installMethod == .homebrew ? "Homebrew" : "手动安装")").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
-        }
+        Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
         Spacer(minLength: 12)
         if updateChecker.updateAvailable, updateChecker.installMethod == .homebrew {
-          Button(updateChecker.copiedBrewCommand ? "已复制" : "复制 \(UpdateChecker.brewUpgradeCommand)") { updateChecker.copyBrewUpgradeCommand() }
+          Button(updateChecker.copiedBrewCommand ? "已复制" : "复制更新命令") { updateChecker.copyBrewUpdateCommand() }
             .buttonStyle(.bordered).controlSize(.small)
+            .help(UpdateChecker.brewUpdateCommand)
         }
         if let url = updateChecker.releaseURL {
           Button("打开 GitHub 发布页") { NSWorkspace.shared.open(url) }.buttonStyle(.bordered).controlSize(.small)
@@ -417,20 +415,14 @@ struct SettingsView: View {
           .buttonStyle(.borderedProminent).controlSize(.small).disabled(updateChecker.checking)
       }
       HStack(alignment: .center, spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("自动检测更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("后台定时检查 GitHub Release，有更新时弹窗提示；可随时关闭").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
-        }
+        Text("自动检测更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
         Spacer(minLength: 12)
         Toggle("", isOn: Binding(get: { updateChecker.autoCheckEnabled }, set: { updateChecker.autoCheckEnabled = $0 }))
           .labelsHidden().toggleStyle(.switch).controlSize(.small).accessibilityLabel("自动检测更新")
       }
       if updateChecker.autoCheckEnabled {
         HStack(alignment: .center, spacing: 12) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("检测间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("默认每 24 小时检查一次；启动时若已到期会自动补查").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
-          }
+          Text("检测间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
           Spacer(minLength: 12)
           Picker("检测间隔", selection: Binding(get: { updateChecker.intervalHours }, set: { updateChecker.intervalHours = $0 })) {
             ForEach(UpdateChecker.intervalOptions, id: \.self) { hours in

@@ -10,7 +10,8 @@ final class UpdateChecker: ObservableObject {
   static let shared = UpdateChecker()
   static let intervalOptions = [6, 12, 24, 48]
 
-  static let brewUpgradeCommand = "brew upgrade --cask bix"
+  /// 复制给用户的更新命令：必须先刷新 tap，否则 brew 看不到新版本。
+  static let brewUpdateCommand = "brew update && brew upgrade --cask bix"
 
   @Published private(set) var checking = false
   @Published private(set) var status: String?
@@ -44,9 +45,9 @@ final class UpdateChecker: ObservableObject {
     installMethod = BixInstallMethod.detect()
   }
 
-  func copyBrewUpgradeCommand() {
+  func copyBrewUpdateCommand() {
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(Self.brewUpgradeCommand, forType: .string)
+    NSPasteboard.general.setString(Self.brewUpdateCommand, forType: .string)
     copiedBrewCommand = true
     Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 1_600_000_000)
@@ -143,7 +144,7 @@ final class UpdateChecker: ObservableObject {
     let content = UNMutableNotificationContent()
     content.title = "Bix 有新版本 \(tag)"
     content.body = installMethod == .homebrew
-      ? "在终端运行 \(Self.brewUpgradeCommand) 即可更新"
+      ? "在终端运行 \(Self.brewUpdateCommand) 即可更新"
       : "打开「设置 → 关于」前往发布页下载"
     content.sound = .default
     try? await center.add(UNNotificationRequest(identifier: "update-\(tag)", content: content, trigger: nil))
