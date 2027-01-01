@@ -25,7 +25,7 @@ struct NodesView: View {
   }
 
   var body: some View {
-    PageScaffold(title: "节点", subtitle: "当前订阅的策略组与节点") {
+    PageScaffold(title: "节点") {
       notices
       airportCard
       if store.busy || store.isChanging {

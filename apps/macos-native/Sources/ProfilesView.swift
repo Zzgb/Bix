@@ -59,7 +59,7 @@ struct ProfilesView: View {
   @StateObject private var model = ProfilesViewModel()
 
   var body: some View {
-    PageScaffold(title: "订阅", subtitle: "按来源区分：Flybit 账号、订阅链接与本地文件") {
+    PageScaffold(title: "订阅") {
       notices
       if store.profiles.isEmpty {
         emptyCard

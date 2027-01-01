@@ -282,10 +282,10 @@ enum NodexTheme {
 /// 统一的页面骨架：大标题 + 说明文字 + 可滚动内容。顶部留白为隐藏标题栏区域让路。
 struct PageScaffold<Content: View>: View {
   let title: String
-  let subtitle: String
+  var subtitle: String? = nil
   @ViewBuilder let content: () -> Content
 
-  init(title: String, subtitle: String, @ViewBuilder content: @escaping () -> Content) {
+  init(title: String, subtitle: String? = nil, @ViewBuilder content: @escaping () -> Content) {
     self.title = title
     self.subtitle = subtitle
     self.content = content
@@ -297,9 +297,11 @@ struct PageScaffold<Content: View>: View {
         Text(title)
           .font(.system(size: 26, weight: .bold, design: .rounded))
           .foregroundStyle(.primary)
-        Text(subtitle)
-          .font(.system(size: 12.5, weight: .medium))
-          .foregroundStyle(.primary.opacity(0.74))
+        if let subtitle {
+          Text(subtitle)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.primary.opacity(0.74))
+        }
       }
       .padding(.horizontal, NodexTheme.pagePadding)
       .padding(.top, 34)

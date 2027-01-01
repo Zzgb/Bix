@@ -6,7 +6,7 @@ struct HomeView: View {
   @EnvironmentObject private var store: CoreStore
 
   var body: some View {
-    PageScaffold(title: "首页", subtitle: "连接、流量与系统接管") {
+    PageScaffold(title: "首页") {
       notices
       heroCard
       trafficCapsule

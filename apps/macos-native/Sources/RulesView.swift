@@ -119,7 +119,7 @@ struct RulesView: View {
   }
 
   var body: some View {
-    PageScaffold(title: "规则", subtitle: "本地自定义规则与最终生效顺序") {
+    PageScaffold(title: "规则") {
       notices
       if store.activeProfile == nil {
         NodexNotice(symbol: "tray", text: "尚未导入订阅。", tint: .secondary)
