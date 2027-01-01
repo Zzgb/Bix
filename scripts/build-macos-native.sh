@@ -189,8 +189,8 @@ cask_file="$root/Casks/bix.rb"
 if [[ "$release" == "1" ]]; then
   [[ -f "$cask_file" ]] || fail "未找到 $cask_file，无法同步 cask"
   dmg_sha="$(shasum -a 256 "$final" | awk '{print $1}')"
-  sed -i '' -E "s|^  version \".*\"|  version \"$marketing_version\"|; s|^  sha256 \".*\"|  sha256 \"$dmg_sha\"|" "$cask_file"
-  echo "==> 已同步 Casks/bix.rb：version $marketing_version，sha256 $dmg_sha"
+  sed -i '' -E "s|^  version \".*\"|  version \"${marketing_version}\"|; s|^  sha256 \".*\"|  sha256 \"${dmg_sha}\"|" "$cask_file"
+  echo "==> 已同步 Casks/bix.rb：version ${marketing_version}，sha256 ${dmg_sha}"
   echo "    注意：只有把这个 DMG 发布到 GitHub Release 之后，才能提交并推送 cask"
 else
   echo "==> 测试构建：未同步 Casks/bix.rb（发布构建请加 --release）"
