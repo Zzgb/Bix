@@ -138,43 +138,52 @@ private struct MainMenuContent: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      header
-      Divider().opacity(0.5)
+      topBlock
       VStack(spacing: 10) {
         notices
-        modeSection
         if prefs.hasAnyOverview { overviewCapsule }
         if prefs.menuConnectionsMode == "list" { connectionsCapsule }
         actions
       }
       .padding(.horizontal, 12)
-      .padding(.vertical, 12)
+      .padding(.vertical, 10)
     }
   }
 
-  private var header: some View {
-    HStack(spacing: 10) {
-      Circle().fill(statusColor).frame(width: 9, height: 9)
-      VStack(alignment: .leading, spacing: 1) {
+  /// 顶部紧凑块（把原标题行与出站模式合并成一页）：第一行 Bix + 指示灯 + 右侧当前订阅名，
+  /// 第二行出站模式标题 + 启停按钮，第三行三个模式胶囊。
+  private var topBlock: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 8) {
+        Circle().fill(statusColor).frame(width: 9, height: 9)
         Text("Bix").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-        Text("\(store.airportName) · \(store.statusText)")
-          .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.78)).lineLimit(1)
+        Spacer(minLength: 8)
+        Text(store.airportName)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(.primary.opacity(0.78))
+          .lineLimit(1)
+          .truncationMode(.middle)
       }
-      Spacer()
-      Button(action: { store.togglePower() }) {
-        Text(store.powerTitle)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 16)
-          .padding(.vertical, 6)
-          .background(store.powerEnabled ? Color.accentColor : Color.gray.opacity(0.6), in: Capsule())
+      HStack(spacing: 8) {
+        Text("出站模式").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
+        Spacer(minLength: 8)
+        Button(action: { store.togglePower() }) {
+          Text(store.powerTitle)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .background(store.powerEnabled ? Color.accentColor : Color.gray.opacity(0.6), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.powerEnabled)
+        .accessibilityLabel(store.powerTitle)
       }
-      .buttonStyle(.plain)
-      .disabled(!store.powerEnabled)
-      .accessibilityLabel(store.powerTitle)
+      PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
     }
     .padding(.horizontal, 14)
-    .padding(.vertical, 10)
+    .padding(.top, 12)
+    .padding(.bottom, 2)
   }
 
   @ViewBuilder private var notices: some View {
@@ -300,15 +309,6 @@ private struct MainMenuContent: View {
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.primary.opacity(0.86))
         .monospacedDigit()
-    }
-  }
-
-  /// 出站模式：放在面板最上方（第一个胶囊之上），因为它最常切换。
-  private var modeSection: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      PanelSectionTitle("出站模式")
-      PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
-        .padding(.horizontal, 4)
     }
   }
 
@@ -711,21 +711,6 @@ private struct NoticeCapsule: View {
     .padding(.vertical, 9)
     .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 1))
-  }
-}
-
-private struct PanelSectionTitle: View {
-  let title: String
-  init(_ title: String) { self.title = title }
-
-  var body: some View {
-    Text(title)
-      .font(.system(size: 11, weight: .semibold))
-      .foregroundStyle(.primary.opacity(0.82))
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 8)
-      .padding(.top, 6)
-      .padding(.bottom, 2)
   }
 }
 
