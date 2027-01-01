@@ -426,7 +426,11 @@ func (e *Engine) startLocked(options StartOptions) (_ any, startErr error) {
 				e.appliedSettings = settings
 				e.egressCache = nil
 				e.resetUDPRoutesLocked()
-				e.appendLog("info", "已热更新订阅，保留 TCP 连接并刷新 UDP 分流")
+				if options.RuleHotOnly {
+					e.appendLog("info", "自定义规则已热应用：新连接按新规则分流，保留 TCP 连接并刷新 UDP 分流")
+				} else {
+					e.appendLog("info", "已热更新订阅，保留 TCP 连接并刷新 UDP 分流")
+				}
 				return e.snapshotLocked(), nil
 			}
 		}

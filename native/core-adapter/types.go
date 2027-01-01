@@ -164,6 +164,8 @@ type StartOptions struct {
 	HotReloadOnly       bool              `json:"hotReloadOnly,omitempty"`
 	Selections          map[string]string `json:"selections,omitempty"`
 	RefreshRevision     string            `json:"refreshRevision,omitempty"`
+	// RuleHotOnly 标记本次仅替换自定义规则集，日志与订阅热更新区分开。
+	RuleHotOnly         bool              `json:"ruleHotOnly,omitempty"`
 	Port                *int              `json:"port,omitempty"`
 	LocalRuleCount      int               `json:"localRuleCount,omitempty"`
 	DisabledRuleIndices []int             `json:"disabledRuleIndices,omitempty"`

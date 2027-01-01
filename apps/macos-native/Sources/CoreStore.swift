@@ -61,7 +61,7 @@ final class CoreStore: ObservableObject {
   private var lastRuleHitCounts: [Int: UInt64] = [:]
   private var ruleHitCacheRevision: String?
   private var lastRuleNotifyAt: [String: Date] = [:]
-  private var nextRuleNotifyCheck: Date = .distantPast
+  private var ruleNotifyTask: Task<Void, Never>?
   private var notificationAuthorized = false
   private let ruleNotifyAtKey = "nodex.native.rule-notify.v1"
   /// 原生链式节点（按订阅归属）与最近一次配置编译时的不可用原因。
@@ -168,6 +168,7 @@ final class CoreStore: ObservableObject {
   deinit {
     pollTask?.cancel()
     autoUpdateTask?.cancel()
+    ruleNotifyTask?.cancel()
     memoryGuardTask?.cancel()
     toastTask?.cancel()
   }
@@ -178,6 +179,11 @@ final class CoreStore: ObservableObject {
     guard pollTask == nil else { return }
     pollTask = Task { [weak self] in
       await self?.pollLoop()
+    }
+    if ruleNotifyTask == nil {
+      ruleNotifyTask = Task { [weak self] in
+        await self?.ruleNotifyLoop()
+      }
     }
     if autoUpdateTask == nil {
       autoUpdateTask = Task { [weak self] in
@@ -268,10 +274,6 @@ final class CoreStore: ObservableObject {
     while !Task.isCancelled {
       await refreshSnapshot()
       await refreshTodayTrafficIfNeeded()
-      if isRunning, hasNotifyRules, Date() >= nextRuleNotifyCheck {
-        nextRuleNotifyCheck = Date().addingTimeInterval(2)
-        await checkRuleNotifications()
-      }
       let active = isRunning || snapshot?.isChanging == true
       let fast = isInteractive
       // 运行中：可见 1s / 后台 3s；停止：可见 3s / 后台 10s。
@@ -595,6 +597,7 @@ final class CoreStore: ObservableObject {
       if hotRule {
         // 仅规则变化：让内核走 refreshRoutingLocked 原地替换规则集，保留监听与现有 TCP 连接。
         payload["refreshRevision"] = snapshot?.revision ?? profile.revision
+        payload["ruleHotOnly"] = true
       } else if switchingRunning {
         payload["confirmReconnect"] = true
         payload["switchProfile"] = true
@@ -2276,6 +2279,25 @@ final class CoreStore: ObservableObject {
   private func persistRuleNotifyTimestamps() {
     let dict = lastRuleNotifyAt.mapValues { $0.timeIntervalSince1970 }
     UserDefaults.standard.set(dict, forKey: ruleNotifyAtKey)
+  }
+
+  /// 命中通知轮询：轮询频率等于开启通知规则里最小的通知间隔。
+  private func ruleNotifyLoop() async {
+    while !Task.isCancelled {
+      let interval = currentMinNotifyInterval()
+      if isRunning, interval > 0 {
+        await checkRuleNotifications()
+        do { try await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000) } catch { break }
+      } else {
+        do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { break }
+      }
+    }
+  }
+
+  private func currentMinNotifyInterval() -> Int {
+    guard let id = activeProfileId, let rules = customRulesByProfile[id] else { return 0 }
+    let intervals = rules.filter { $0.notify == true && $0.enabled }.map { $0.effectiveNotifyInterval }
+    return intervals.min() ?? 0
   }
 
   /// 轮询内核规则命中计数：对开启了通知的自定义规则，命中数增长且超出间隔时发系统通知。

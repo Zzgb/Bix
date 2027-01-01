@@ -522,7 +522,7 @@ private final class RuleEditorModel: ObservableObject {
   @Published var enabled: Bool
   @Published var noResolve: Bool
   @Published var notifyOnHit: Bool
-  @Published var notifyInterval: Int
+  @Published var notifyIntervalText: String
   @Published var builtinSetId: String
 
   init(request: RuleEditorRequest) {
@@ -532,7 +532,7 @@ private final class RuleEditorModel: ObservableObject {
     enabled = request.rule.enabled
     noResolve = request.rule.noResolve == true
     notifyOnHit = request.rule.notify == true
-    notifyInterval = request.rule.effectiveNotifyInterval
+    notifyIntervalText = String(request.rule.effectiveNotifyInterval)
     builtinSetId = BuiltInRuleSets.all.first?.id ?? ""
   }
 }
@@ -621,15 +621,12 @@ private struct RuleEditorView: View {
         if model.notifyOnHit {
           HStack(spacing: 8) {
             Text("通知间隔").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.76))
-            Picker("通知间隔", selection: $model.notifyInterval) {
-              Text("30 秒").tag(30)
-              Text("1 分钟").tag(60)
-              Text("5 分钟").tag(300)
-              Text("15 分钟").tag(900)
-              Text("1 小时").tag(3600)
-            }
-            .labelsHidden().pickerStyle(.menu).frame(width: 104)
-            Text("间隔内多次命中只提醒一次，通知为系统右上角原生样式")
+            TextField("60", text: $model.notifyIntervalText)
+              .textFieldStyle(.roundedBorder)
+              .font(.system(size: 12, design: .monospaced))
+              .frame(width: 64)
+              .multilineTextAlignment(.trailing)
+            Text("秒 · 最低 1 秒，命中轮询频率与此间隔一致；间隔内多次命中只提醒一次")
               .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
           }
         }
@@ -678,7 +675,7 @@ private struct RuleEditorView: View {
     rule.enabled = model.enabled
     rule.noResolve = supportsNoResolve && model.noResolve ? true : nil
     rule.notify = model.notifyOnHit ? true : nil
-    rule.notifyInterval = model.notifyOnHit ? model.notifyInterval : nil
+    rule.notifyInterval = model.notifyOnHit ? max(1, Int(model.notifyIntervalText.trimmingCharacters(in: .whitespaces)) ?? request.rule.effectiveNotifyInterval) : nil
     return [rule]
   }
 
