@@ -10,7 +10,6 @@ on:
         type: choice
         options:
           - arm64
-          - amd64
 permissions:
   contents: write
 

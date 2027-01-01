@@ -77,7 +77,7 @@ struct ProfilesView: View {
           ForEach(filteredProfiles) { profile in
             ProfileRow(profile: profile, isActive: profile.id == store.activeProfileId,
                        isRunning: store.isRunning, busy: store.busy || store.isChanging,
-                       refreshing: store.refreshingProfileId == profile.id,
+                       refreshing: store.refreshingProfileId == profile.id || store.autoUpdatingProfileIds.contains(profile.id),
                        switchAction: { store.activateProfile(profile.id) },
                        refreshAction: { store.refreshProfile(profile.id) },
                        editAction: { model.editingProfile = profile },
@@ -158,6 +158,46 @@ struct ProfilesView: View {
 
 }
 
+/// 订阅卡片上的状态胶囊：文字直接说明状态，颜色只做辅助，不靠颜色单独表意。
+private struct ProfileStatusPill: View {
+  let text: String
+  let tint: Color
+
+  var body: some View {
+    Text(text)
+      .font(.system(size: 10.5, weight: .semibold))
+      .foregroundStyle(tint)
+      .padding(.horizontal, 7).padding(.vertical, 2)
+      .background(tint.opacity(0.13), in: Capsule())
+  }
+}
+
+/// 链接订阅的同步状态：正在同步 / 最近一次同步成功 / 最近一次同步失败 / 没有在线同步记录。
+private enum ProfileSyncStatus {
+  case syncing
+  case ok
+  case failed(String)
+  case never
+
+  var text: String {
+    switch self {
+    case .syncing: return "同步中…"
+    case .ok: return "同步正常"
+    case .failed: return "同步失败"
+    case .never: return "未同步"
+    }
+  }
+
+  var tint: Color {
+    switch self {
+    case .syncing: return .accentColor
+    case .ok: return .green
+    case .failed: return .orange
+    case .never: return .secondary
+    }
+  }
+}
+
 private struct SourceFilterChip: View {
   let title: String
   let count: Int
@@ -207,23 +247,13 @@ private struct ProfileRow: View {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 8) {
           Text(profile.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-          Text(source.title)
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(source.tint)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(source.tint.opacity(0.13), in: Capsule())
-          if source == .flybit, !store.hasFlybitSession {
-            Text("账号未登录")
-              .font(.system(size: 10.5, weight: .semibold))
-              .foregroundStyle(Color.orange)
-              .padding(.horizontal, 7).padding(.vertical, 2)
-              .background(Color.orange.opacity(0.13), in: Capsule())
-          }
+          ProfileStatusPill(text: source.title, tint: source.tint)
+          secondStatus
         }
         if let detail = nodexUsageDetail(profile) {
           Text(detail).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.8)).monospacedDigit()
         }
-        Text(sourceDetail).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1).truncationMode(.middle)
+        Text(sourceDetail).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1).truncationMode(.tail)
         if let updated = nodexDateTime(profile.updatedAt) {
           Text("更新于 \(updated)").font(.system(size: 11, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).monospacedDigit()
         }
@@ -231,7 +261,7 @@ private struct ProfileRow: View {
       Spacer(minLength: 10)
       VStack(alignment: .trailing, spacing: 6) {
         if isActive {
-          Text(isRunning ? "已连接" : "已选中").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+          ProfileStatusPill(text: "已选中", tint: .accentColor)
         } else {
           Button(isRunning ? "切换并连接" : "设为当前") { switchAction() }
             .buttonStyle(.bordered)
@@ -272,14 +302,36 @@ private struct ProfileRow: View {
 
   private var source: ProfileSource { ProfileSource(kind: profile.kind) }
 
+  /// 第二个状态，含义与右侧「已选中」不同：账号类显示账号登录状态，链接订阅显示订阅同步状态；
+  /// 本地文件不参与在线同步，不显示。
+  @ViewBuilder private var secondStatus: some View {
+    switch source {
+    case .flybit:
+      ProfileStatusPill(text: store.hasFlybitSession ? "账号已登录" : "账号未登录",
+                        tint: store.hasFlybitSession ? .green : .orange)
+    case .link:
+      ProfileStatusPill(text: syncStatus.text, tint: syncStatus.tint)
+    case .localFile:
+      EmptyView()
+    }
+  }
+
+  private var syncStatus: ProfileSyncStatus {
+    if refreshing { return .syncing }
+    if let failure = store.profileSyncFailures[profile.id] { return .failed(failure.message) }
+    return (profile.updatedAt ?? "").isEmpty ? .never : .ok
+  }
+
   private var sourceDetail: String {
     switch source {
     case .flybit:
       if let host = profile.url.flatMap({ URL(string: $0)?.host }), !host.isEmpty { return "账号自动获取 · \(host)" }
       return "账号自动获取，刷新时读取账户最新链接"
     case .link:
-      if let host = profile.url.flatMap({ URL(string: $0)?.host }), !host.isEmpty { return "手动链接导入 · \(host)" }
-      return "手动链接导入"
+      var detail = "手动链接导入"
+      if let host = profile.url.flatMap({ URL(string: $0)?.host }), !host.isEmpty { detail = "手动链接导入 · \(host)" }
+      if case .failed(let reason) = syncStatus { detail += " · 同步失败：\(reason)" }
+      return detail
     case .localFile:
       return "本地 YAML 配置，不参与在线刷新与定时更新"
     }

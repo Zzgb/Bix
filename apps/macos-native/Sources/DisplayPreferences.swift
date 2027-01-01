@@ -83,8 +83,10 @@ final class DisplayPreferences: ObservableObject {
     defaults.set(value, forKey: Self.prefix + name)
   }
 
+  /// 概览胶囊里至少有一行会显示时才渲染；活跃连接只有「活跃连接数」模式进概览胶囊（列表模式是独立胶囊），
+  /// 与 MenuPanelView.overviewCapsule 内部的行条件逐项对应，避免出现空胶囊。
   var hasAnyOverview: Bool {
     showRates || showTodayTraffic || showSubscriptionUsage || showPolicyGroup
-      || menuConnectionsMode != "off" || showLocalPorts || showMemoryRuntime
+      || menuConnectionsMode == "count" || showLocalPorts || showMemoryRuntime
   }
 }

@@ -390,6 +390,7 @@ final class FlybitAccountModel: ObservableObject {
     subscriptionURL = nil
     twoFactorChallenge = nil
     password = ""
+    CoreStore.shared.refreshFlybitSessionState()
     notice = "已退出 Flybit 账号（仅清除本机登录状态）"
     errorMessage = nil
   }
@@ -447,6 +448,7 @@ final class FlybitAccountModel: ObservableObject {
     UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
     session = next
     accountDisplayName = Self.displayName(from: next)
+    CoreStore.shared.refreshFlybitSessionState()
   }
 
   /// 始终优先读取加密存储里的最新会话，避免定时更新等其他路径续签后本对象仍拿旧令牌。
@@ -510,6 +512,7 @@ final class FlybitAccountModel: ObservableObject {
         self.session = nil
         self.accountSiteName = nil
         self.accountDisplayName = nil
+        CoreStore.shared.refreshFlybitSessionState()
         let detail = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
         CoreStore.shared.flash(detail.isEmpty
           ? "Flybit 登录已过期（服务端拒绝续签），请重新登录 Flybit 账号"

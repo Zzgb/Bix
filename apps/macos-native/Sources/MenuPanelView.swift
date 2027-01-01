@@ -111,6 +111,10 @@ struct MenuPanelView: View {
       if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
     }
     .onChange(of: cascadeSignature) { _, _ in syncCascadeHeight() }
+    // 切到直连后策略组悬空：立即收起节点侧栏。
+    .onChange(of: store.mode) { _, mode in
+      if mode == "direct" { layout.closeNodePanel() }
+    }
     .onAppear { syncCascadeHeight() }
   }
 }
@@ -226,29 +230,25 @@ private struct MainMenuContent: View {
         InfoRow(symbol: "memorychip", title: "内存与运行时间", value: store.memoryRuntimeText)
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      RoundedRectangle(cornerRadius: 22, style: .continuous)
-        .fill(Color(nsColor: .controlBackgroundColor))
-        .overlay(
-          RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-        )
-    )
+    .menuCapsule()
   }
 
-  /// 活跃连接列表：独立胶囊，每行显示目标 URL、实时速率与命中规则，点击跳到首页对应连接行。
+  /// 活跃连接列表：独立胶囊，列出仍在活动表里的连接（按实时速率之和从高到低取前几条，空闲的连接排在后面），
+  /// 标题右侧显示与首页同源的活跃连接总数；每行显示目标域名与上传、下载速率，点击跳到首页对应连接行。
   @ViewBuilder private var connectionsCapsule: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 6) {
         Image(systemName: "link.circle.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
         Text("活跃连接").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.82))
+        // 活跃连接数紧跟标题，与首页同源同款计数徽标。
+        Text("\(store.menuActiveConnectionsCount)")
+          .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor).monospacedDigit()
+          .padding(.horizontal, 7).padding(.vertical, 2)
+          .background(Capsule().fill(Color.accentColor.opacity(0.13)))
         Spacer(minLength: 0)
       }
       if store.menuConnections.isEmpty {
-        Text(store.isRunning ? "当前没有活跃连接" : "连接后显示活跃连接")
+        Text(store.isRunning ? (store.menuConnectionsReady ? "当前没有活跃连接" : "正在统计速率…") : "连接后显示活跃连接")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.62))
       } else {
         VStack(spacing: 3) {
@@ -276,22 +276,15 @@ private struct MainMenuContent: View {
         }
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      RoundedRectangle(cornerRadius: 22, style: .continuous)
-        .fill(Color(nsColor: .controlBackgroundColor))
-        .overlay(
-          RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-        )
-    )
+    .menuCapsule()
     .task(id: "\(prefs.menuConnectionsCount)-\(store.isMenuPanelOpen)-\(store.isRunning)") {
       guard store.isMenuPanelOpen, store.isRunning else { return }
+      // 打开面板先采一帧做基线，半秒后采第二帧算出速率，之后每秒更新一次。
+      var seeded = false
       while !Task.isCancelled, store.isMenuPanelOpen, store.isRunning {
         await store.refreshMenuConnections(limit: prefs.menuConnectionsCount)
-        do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { break }
+        do { try await Task.sleep(nanoseconds: seeded ? 1_000_000_000 : 500_000_000) } catch { break }
+        seeded = true
       }
     }
     .onDisappear { store.clearMenuConnections() }
@@ -318,42 +311,59 @@ private struct MainMenuContent: View {
     }
   }
 
-  /// 动作区上半：默认高度内可见，到「复制终端代理命令」为止。
-  private var actionsPrefix: some View {
-    VStack(spacing: Self.blockSpacing) {
-      PanelActionRow(
-        symbol: "sidebar.right",
-        title: "订阅与节点",
-        detail: store.selectionSummary,
-        highlighted: layout.nodePanelOpen
-      ) {
-        layout.toggleNodePanel(activeProfileId: store.activeProfileId)
-      }
-      if prefs.showQuickAddRule {
-        PanelActionRow(symbol: "plus.circle", title: "为当前 App 或 URL 添加规则", detail: nil) {
-          store.requestQuickAddRule()
-          closePopover()
-          NativeAppDelegate.shared?.showMainWindow()
+  /// 动作区上半：订阅与节点 / 添加规则 / 复制终端代理命令，同款胶囊包裹；三项都不可见时不渲染胶囊。
+  @ViewBuilder private var actionsPrefix: some View {
+    if showsAnyPrefixAction {
+      VStack(spacing: 1) {
+        // 直连模式不使用策略组，入口直接不显示，避免出现悬空的策略组/节点。
+        if store.mode != "direct" {
+          PanelActionRow(
+            symbol: "sidebar.right",
+            title: "订阅与节点",
+            detail: store.selectionSummary,
+            highlighted: layout.nodePanelOpen,
+            insideCapsule: true
+          ) {
+            layout.toggleNodePanel(activeProfileId: store.activeProfileId)
+          }
+        }
+        if prefs.showQuickAddRule {
+          PanelActionRow(symbol: "plus.circle", title: "为当前 App 或 URL 添加规则", detail: nil, insideCapsule: true) {
+            store.requestQuickAddRule()
+            closePopover()
+            NativeAppDelegate.shared?.showMainWindow()
+          }
+        }
+
+        if prefs.showTerminalCommand, store.showsTerminalCommand {
+          PanelActionRow(
+            symbol: "doc.on.doc",
+            title: "复制终端代理命令",
+            detail: store.terminalCommand == nil ? "本地端口不可用" : "HTTP 与 SOCKS 环境变量",
+            insideCapsule: true
+          ) {
+            store.copyTerminalCommand()
+          }
         }
       }
-
-      if prefs.showTerminalCommand, store.showsTerminalCommand {
-        PanelActionRow(
-          symbol: "doc.on.doc",
-          title: "复制终端代理命令",
-          detail: store.terminalCommand == nil ? "本地端口不可用" : "HTTP 与 SOCKS 环境变量"
-        ) {
-          store.copyTerminalCommand()
-        }
-      }
-
+      .menuCapsule()
     }
   }
 
-  /// 动作区下半：快捷开关与打开主窗口/退出，超出默认高度，需滚动查看。
+  /// 三个动作至少有一个会显示时才渲染胶囊。
+  private var showsAnyPrefixAction: Bool {
+    store.mode != "direct" || prefs.showQuickAddRule || (prefs.showTerminalCommand && store.showsTerminalCommand)
+  }
+
+  /// 快捷开关里至少有一个会显示时才渲染胶囊，避免三个独立开关全关时出现空胶囊。
+  private var showsAnyQuickSwitch: Bool {
+    prefs.showQuickSwitches && (prefs.showSystemProxySwitch || prefs.showTunSwitch || prefs.showStartupSwitch)
+  }
+
+  /// 动作区下半：快捷开关与打开主窗口/退出，各用一个与上方同款的胶囊包裹，超出默认高度，需滚动查看。
   private var actionsTail: some View {
     VStack(spacing: Self.blockSpacing) {
-      if prefs.showQuickSwitches {
+      if showsAnyQuickSwitch {
         VStack(spacing: 1) {
           if prefs.showSystemProxySwitch {
             MenuSwitchRow(symbol: "network", title: "系统代理",
@@ -371,18 +381,19 @@ private struct MainMenuContent: View {
               disabled: store.busy)
           }
         }
-        .padding(.bottom, 4)
+        .menuCapsule()
       }
 
-      Divider().padding(.vertical, 6).opacity(0.5)
-
-      PanelActionRow(symbol: "macwindow", title: "打开主窗口", detail: nil) {
-        closePopover()
-        NativeAppDelegate.shared?.showMainWindow()
+      VStack(spacing: 1) {
+        PanelActionRow(symbol: "macwindow", title: "打开主窗口", detail: nil, insideCapsule: true) {
+          closePopover()
+          NativeAppDelegate.shared?.showMainWindow()
+        }
+        PanelActionRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出 Bix", detail: nil, insideCapsule: true) {
+          NSApp.terminate(nil)
+        }
       }
-      PanelActionRow(symbol: "rectangle.portrait.and.arrow.right", title: "退出 Bix", detail: nil) {
-        NSApp.terminate(nil)
-      }
+      .menuCapsule()
     }
   }
 
@@ -412,7 +423,7 @@ private struct MenuSwitchRow: View {
         .disabled(disabled)
         .accessibilityLabel(title)
     }
-    .padding(.horizontal, 8).padding(.vertical, 7)
+    .padding(.vertical, 6)
   }
 }
 
@@ -448,7 +459,7 @@ private struct NodeCascadePanel: View {
       nodeColumn
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+    // 不铺自己的底色：直接复用外层面板的毛玻璃 VisualEffectView(.popover)。
     .onAppear { if !store.isRunning { store.ensureOfflinePreview() } }
   }
 
@@ -477,7 +488,7 @@ private struct NodeCascadePanel: View {
         .padding(6)
       }
     }
-    .frame(width: 186)
+    .frame(width: 152)
   }
 
   // 第二列：策略组
@@ -507,7 +518,7 @@ private struct NodeCascadePanel: View {
         CascadeLoading(text: "正在加载策略组…")
       }
     }
-    .frame(width: 214)
+    .frame(width: 180)
   }
 
   // 第三列：节点
@@ -559,7 +570,7 @@ private struct NodeCascadePanel: View {
         CascadeLoading(text: "正在加载节点…")
       }
     }
-    .frame(width: 250)
+    .frame(width: 218)
   }
 
   private func nodeDetail(for name: String, group: NativeProxyGroup, readyOffline: Bool, protocols: [String: String]) -> String? {
@@ -671,6 +682,28 @@ private struct CascadeFailure: View {
 
 // MARK: - 面板通用组件
 
+/// 菜单面板统一的胶囊外观：圆角 22、controlBackgroundColor 底、细描边，概览/活跃连接/快捷开关/窗口与退出共用。
+private struct MenuCapsuleStyle: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+          .fill(Color(nsColor: .controlBackgroundColor))
+          .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+              .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+          )
+      )
+  }
+}
+
+private extension View {
+  func menuCapsule() -> some View { modifier(MenuCapsuleStyle()) }
+}
+
 private struct InfoRow: View {
   let symbol: String
   let title: String
@@ -732,6 +765,8 @@ private struct PanelActionRow: View {
   let title: String
   let detail: String?
   var highlighted = false
+  /// 放在胶囊内时不再画自己的行背景和内边距，由外层胶囊统一提供容器。
+  var insideCapsule = false
   let action: () -> Void
 
   var body: some View {
@@ -756,12 +791,12 @@ private struct PanelActionRow: View {
           .font(.system(size: 10, weight: .semibold))
           .foregroundStyle(.primary.opacity(0.45))
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 7)
+      .padding(.horizontal, insideCapsule ? 0 : 8)
+      .padding(.vertical, insideCapsule ? 6 : 7)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
         RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .fill(highlighted ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.045))
+          .fill(highlighted ? Color.accentColor.opacity(0.14) : (insideCapsule ? Color.clear : Color.primary.opacity(0.045)))
       )
       .contentShape(Rectangle())
     }

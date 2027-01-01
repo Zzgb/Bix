@@ -28,7 +28,9 @@ struct NodesView: View {
     PageScaffold(title: "节点") {
       notices
       airportCard
-      if store.busy || store.isChanging {
+      if store.mode == "direct" {
+        directModeNotice
+      } else if store.busy || store.isChanging {
         loadingCard
       } else if let group = activeGroup {
         if !store.isRunning { offlineBanner }
@@ -90,6 +92,23 @@ struct NodesView: View {
       ProgressView().controlSize(.small)
       Text(store.statusText).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
       Spacer()
+    }
+    .nodexCard()
+  }
+
+  /// 直连模式不使用策略组：不展示悬空的策略组/节点，也不允许选节点。
+  private var directModeNotice: some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: "arrow.right.circle")
+        .font(.system(size: 20, weight: .regular))
+        .foregroundStyle(Color.accentColor)
+      VStack(alignment: .leading, spacing: 4) {
+        Text("当前为直连模式").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+        Text("直连模式下所有流量直接出站，不使用策略组与节点，因此这里不能切换节点。请先在首页或菜单栏切换到规则或全局模式。")
+          .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.8))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 0)
     }
     .nodexCard()
   }
