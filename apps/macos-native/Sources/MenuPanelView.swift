@@ -70,7 +70,8 @@ struct MenuPanelView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      ScrollView(.vertical, showsIndicators: true) {
+      // 隐藏滚动条：系统滚动条常显时会占掉右侧一条，内容被挤向左边、左右边距不对称。
+      ScrollView(.vertical, showsIndicators: false) {
         MainMenuContent(layout: layout, closePopover: closePopover)
           .frame(width: 360)
       }
