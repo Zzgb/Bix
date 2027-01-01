@@ -9,10 +9,16 @@ final class UpdateChecker: ObservableObject {
   static let shared = UpdateChecker()
   static let intervalOptions = [6, 12, 24, 48]
 
+  static let brewUpgradeCommand = "brew upgrade --cask bix"
+
   @Published private(set) var checking = false
   @Published private(set) var status: String?
   @Published private(set) var releaseURL: URL?
   @Published private(set) var latestTag: String?
+  @Published private(set) var updateAvailable = false
+  @Published private(set) var copiedBrewCommand = false
+  /// 安装方式：Homebrew 管理的只提示 brew 命令，手动安装的提示下载 DMG。
+  let installMethod: BixInstallMethod
   @Published var autoCheckEnabled: Bool {
     didSet {
       UserDefaults.standard.set(autoCheckEnabled, forKey: Self.autoKey)
@@ -34,6 +40,17 @@ final class UpdateChecker: ObservableObject {
     autoCheckEnabled = defaults.object(forKey: Self.autoKey) == nil ? true : defaults.bool(forKey: Self.autoKey)
     let savedInterval = defaults.integer(forKey: Self.intervalKey)
     intervalHours = Self.intervalOptions.contains(savedInterval) ? savedInterval : 24
+    installMethod = BixInstallMethod.detect()
+  }
+
+  func copyBrewUpgradeCommand() {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(Self.brewUpgradeCommand, forType: .string)
+    copiedBrewCommand = true
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 1_600_000_000)
+      self?.copiedBrewCommand = false
+    }
   }
 
   /// App 启动后调用：启动时若已到期则延迟 10 秒检查，之后每 15 分钟判断一次是否达到设定间隔。
@@ -65,6 +82,7 @@ final class UpdateChecker: ObservableObject {
     status = nil
     releaseURL = nil
     latestTag = nil
+    updateAvailable = false
     Task {
       defer { checking = false }
       do {
@@ -95,6 +113,7 @@ final class UpdateChecker: ObservableObject {
         let comparison = Self.compare(tag, current)
         if comparison > 0 {
           status = "发现新版本 \(tag)（当前 \(current)）"
+          updateAvailable = true
           presentUpdateAlert(tag: tag, current: current, url: releaseURL)
         } else if comparison == 0 {
           status = "当前已是最新版本 \(tag)"
@@ -112,7 +131,9 @@ final class UpdateChecker: ObservableObject {
     let alert = NSAlert()
     alert.alertStyle = .informational
     alert.messageText = "发现新版本 \(tag)"
-    alert.informativeText = "当前版本 \(current)。是否打开 GitHub 发布页查看并下载？"
+    alert.informativeText = installMethod == .homebrew
+      ? "当前版本 \(current)。在终端运行 \(Self.brewUpgradeCommand) 即可更新，或打开 GitHub 发布页。"
+      : "当前版本 \(current)。是否打开 GitHub 发布页查看并下载？"
     alert.addButton(withTitle: "打开发布页")
     alert.addButton(withTitle: "稍后")
     if NSApp.isHidden { NSApp.unhide(nil) }
@@ -146,6 +167,30 @@ final class UpdateChecker: ObservableObject {
   }
 }
 
+
+/// 安装方式识别：Homebrew 会把应用放在 Caskroom/bix/<版本>/ 下，或移动到 /Applications 后在
+/// Caskroom 留软链指向它；两种布局都按 Homebrew 管理处理，其余视为手动安装。
+enum BixInstallMethod {
+  case homebrew
+  case manual
+
+  static func detect(bundleURL: URL = Bundle.main.bundleURL) -> BixInstallMethod {
+    let files = FileManager.default
+    let resolved = bundleURL.resolvingSymlinksInPath().path
+    if resolved.contains("/Caskroom/bix/") { return .homebrew }
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+      let caskroom = URL(fileURLWithPath: prefix + "/Caskroom/bix")
+      guard let versions = try? files.contentsOfDirectory(at: caskroom, includingPropertiesForKeys: nil) else { continue }
+      for version in versions {
+        let staged = version.appendingPathComponent("Bix.app")
+        guard let link = try? files.destinationOfSymbolicLink(atPath: staged.path) else { continue }
+        let target = URL(fileURLWithPath: link, relativeTo: version).resolvingSymlinksInPath().path
+        if target == resolved { return .homebrew }
+      }
+    }
+    return .manual
+  }
+}
 
 /// 解析 GitHub Releases Atom feed 的第一条 release，避免依赖限流的 REST API。
 private final class ReleasesAtomParser: NSObject, XMLParserDelegate {

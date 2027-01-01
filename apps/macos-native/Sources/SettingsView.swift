@@ -403,9 +403,13 @@ struct SettingsView: View {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
           Text("检查更新").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/Bix") 的 Release 判断是否有新版本").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
+          Text("查询 GitHub 仓库 \(updateChecker.latestTag.map { "最新发布 \($0)" } ?? "Zzgb/Bix") 的 Release 判断是否有新版本 · 安装方式：\(updateChecker.installMethod == .homebrew ? "Homebrew" : "手动安装")").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
         }
         Spacer(minLength: 12)
+        if updateChecker.updateAvailable, updateChecker.installMethod == .homebrew {
+          Button(updateChecker.copiedBrewCommand ? "已复制" : "复制 \(UpdateChecker.brewUpgradeCommand)") { updateChecker.copyBrewUpgradeCommand() }
+            .buttonStyle(.bordered).controlSize(.small)
+        }
         if let url = updateChecker.releaseURL {
           Button("打开 GitHub 发布页") { NSWorkspace.shared.open(url) }.buttonStyle(.bordered).controlSize(.small)
         }
