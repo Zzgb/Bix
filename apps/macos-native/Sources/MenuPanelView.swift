@@ -114,7 +114,8 @@ struct MenuPanelView: View {
       guard height > 80 else { return }
       let natural = height.rounded()
       if prefs.menuConnectionsMode != "list" { layout.heightCap = natural }
-      let cap = layout.heightCap > 0 ? layout.heightCap : 780
+      // 上限 = 无列表时的当前高度 + 220（约够放 5 条连接列表），绝对上限仍是 780。
+      let cap = layout.heightCap > 0 ? layout.heightCap + 220 : 780
       let clamped = min(max(natural, 120), max(320, min(cap, 780)))
       if abs(layout.mainHeight - clamped) > 0.5 { layout.mainHeight = clamped }
     }
