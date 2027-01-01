@@ -75,6 +75,33 @@ enum FlybitKeychain {
     guard status == errSecSuccess, let data = result as? Data, let text = String(data: data, encoding: .utf8) else { return .failure }
     return .success(text)
   }
+
+  /// 保存/更新账号密码到登录钥匙串（通用密码项，本机可访问）。已存在同账号记录时更新密码。
+  static func savePassword(baseUrl: String, account: String, password: String) -> Bool {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrAccount as String: account,
+    ]
+    let update: [String: Any] = [kSecValueData as String: Data(password.utf8)]
+    let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+    if status == errSecSuccess { return true }
+    guard status == errSecItemNotFound else { return false }
+    var add = query
+    add[kSecValueData as String] = Data(password.utf8)
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+  }
+
+  /// 旧版本曾把 CloudFlare 中转占位符当账号写进钥匙串；保存真实凭据时顺手清掉同站点旧占位记录。
+  static func deleteLegacyPlaceholderCredential(baseUrl: String) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrAccount as String: "CloudFlare_OHTTP_Relay",
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
 }
 
 /// 历史遗留的会话存储键：账号登录状态不再保存，仅用于启动时清理旧的会话记录与旧键。
@@ -121,6 +148,9 @@ final class FlybitAccountModel: ObservableObject {
   private var pendingToken: String?
   private var pendingBase: String?
   private var pendingBinding: AccountBinding?
+  /// 本次登录使用的账号与密码（仅内存）：登录成功后用于「保存到钥匙串」询问，之后立即清空。
+  private var pendingAccount: String?
+  private var pendingPassword: String?
 
   init(initialMode: ImportMode = .link, purpose: AccountLinkPurpose = .add, targetProfileId: String? = nil, initialSite: String? = nil) {
     self.purpose = purpose
@@ -414,12 +444,16 @@ final class FlybitAccountModel: ObservableObject {
     pendingToken = access
     pendingBase = base
     pendingBinding = AccountBinding(key: base + "#" + accountID, name: display, site: base)
+    pendingAccount = typed.isEmpty ? nil : typed
+    pendingPassword = password.isEmpty ? nil : password
   }
 
   private func clearPendingAuth() {
     pendingToken = nil
     pendingBase = nil
     pendingBinding = nil
+    pendingAccount = nil
+    pendingPassword = nil
   }
 
   private func finishLogin() async {
@@ -428,10 +462,35 @@ final class FlybitAccountModel: ObservableObject {
       errorMessage = nil
       CoreStore.shared.flash(outcome.message)
       completedProfileName = outcome.name
+      offerKeychainSaveIfNeeded()
     } catch {
       errorMessage = "登录成功，但\(Self.message(error))"
     }
     clearPendingAuth()
+  }
+
+  /// 登录成功后询问是否把账号密码保存进登录钥匙串，供下次触控 ID 一键填入。
+  /// 只保存登录凭据，不保存令牌/会话；已在钥匙串里的账号静默更新为本次输入的密码，不再重复询问。
+  private func offerKeychainSaveIfNeeded() {
+    guard let account = pendingAccount, !account.isEmpty,
+          let secret = pendingPassword, !secret.isEmpty, !baseUrl.isEmpty else { return }
+    let known = FlybitKeychain.accounts(baseUrl: baseUrl)
+    let alreadySaved = known.contains(account)
+    if !alreadySaved {
+      let alert = NSAlert()
+      alert.messageText = "将账号密码保存到登录钥匙串？"
+      alert.informativeText = "下次登录时可经触控 ID 或系统密码验证后自动填入。只保存登录凭据，不会保存登录令牌或会话。"
+      alert.addButton(withTitle: "保存")
+      alert.addButton(withTitle: "不保存")
+      guard alert.runModal() == .alertFirstButtonReturn else { return }
+    }
+    guard FlybitKeychain.savePassword(baseUrl: baseUrl, account: account, password: secret) else {
+      CoreStore.shared.flash("保存登录凭据到钥匙串失败")
+      return
+    }
+    FlybitKeychain.deleteLegacyPlaceholderCredential(baseUrl: baseUrl)
+    if !alreadySaved { CoreStore.shared.flash("已保存登录凭据到登录钥匙串，下次登录可一键填入") }
+    loadKeychainAccounts()
   }
 
   /// 按用途取订阅链接：先校验绑定（重新获取/重置获取），需要重置时调服务器重置接口，再读账号当前订阅链接并写入订阅。
