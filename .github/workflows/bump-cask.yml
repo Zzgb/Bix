@@ -12,15 +12,14 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     steps:
-      - name: 校验令牌写权限
+      - name: 检查令牌写权限
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           push=$(gh api repos/Zzgb/Bix --jq '.permissions.push')
           echo "GITHUB_TOKEN push=$push"
           if [ "$push" != "true" ]; then
-            echo "当前令牌无写权限：请到 Settings → Actions → General → Workflow permissions 改为 Read and write" >&2
-            exit 1
+            echo "::warning::当前令牌无写权限：cask 需要更新时写回会失败（fork 仓库的内置令牌通常为只读），届时请手动更新 Casks/bix.rb 的 version/sha256，或为工作流配置有写权限的令牌"
           fi
 
       - name: 读取最新 Release

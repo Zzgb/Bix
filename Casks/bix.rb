@@ -8,7 +8,6 @@ cask "bix" do
   homepage "https://github.com/Zzgb/Bix"
 
   depends_on arch: :arm64
-  depends_on macos: ">= 14"
 
   app "Bix.app"
 end
