@@ -140,6 +140,7 @@ final class CoreStore: ObservableObject {
     loadOfflineSelections()
     loadDisabledRules()
     loadCustomRules()
+    loadRuleNotifyTimestamps()
     loadProxyChains()
     loadDesktopNetworkPreferences()
     let savedPageSize = UserDefaults.standard.integer(forKey: connectionPageSizeKey)
@@ -270,7 +271,6 @@ final class CoreStore: ObservableObject {
   }
 
   private func pollLoop() async {
-    loadRuleNotifyTimestamps()
     while !Task.isCancelled {
       await refreshSnapshot()
       await refreshTodayTrafficIfNeeded()
@@ -2501,16 +2501,25 @@ final class CoreStore: ObservableObject {
     return result
   }
 
-  /// 节点所属协议（原始 type）：优先运行快照，其次策略组成员与离线预览节点。
-  func nodeProtocol(for name: String) -> String? {
-    if let type = snapshot?.nodes?.first(where: { $0.name == name })?.type, !type.isEmpty { return type }
+  /// 节点名 → 原始协议 type：运行快照优先，其次策略组成员与离线预览节点。
+  /// 单次线性构建字典，避免逐节点渲染时 O(n²) 扫描。
+  func nodeProtocolsByName() -> [String: String] {
+    var result: [String: String] = [:]
+    for node in snapshot?.nodes ?? [] {
+      guard let name = node.name, let type = node.type, !type.isEmpty, result[name] == nil else { continue }
+      result[name] = type
+    }
     let groupList = isRunning ? groups : offlineProjectedGroups
     for group in groupList {
-      if let member = group.members?.first(where: { $0.name == name && ($0.kind ?? "node") == "node" }),
-         let type = member.type, !type.isEmpty { return type }
+      for member in group.members ?? [] where (member.kind ?? "node") == "node" {
+        guard let name = member.name, let type = member.type, !type.isEmpty, result[name] == nil else { continue }
+        result[name] = type
+      }
     }
-    if let type = offlinePreview?.nodes.first(where: { $0.name == name })?.type, !type.isEmpty { return type }
-    return nil
+    for node in offlinePreview?.nodes ?? [] where result[node.name] == nil && !node.type.isEmpty {
+      result[node.name] = node.type
+    }
+    return result
   }
 
   func latencyState(for name: String) -> NodeLatencyState {

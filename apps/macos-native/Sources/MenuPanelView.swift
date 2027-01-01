@@ -425,11 +425,12 @@ private struct NodeCascadePanel: View {
               }
             }
             .padding(.horizontal, 8).padding(.top, 6)
+            let protocolByName = store.nodeProtocolsByName()
             LazyVStack(spacing: 3) {
               ForEach(group.nodeNames, id: \.self) { name in
                 CascadeRow(
                   title: name,
-                  detail: nodeDetail(for: name, group: group, readyOffline: readyOffline),
+                  detail: nodeDetail(for: name, group: group, readyOffline: readyOffline, protocols: protocolByName),
                   selected: name == group.displayedNow,
                   showsChevron: false,
                   latency: store.latencyState(for: name)
@@ -455,9 +456,9 @@ private struct NodeCascadePanel: View {
     .frame(width: 250)
   }
 
-  private func nodeDetail(for name: String, group: NativeProxyGroup, readyOffline: Bool) -> String? {
+  private func nodeDetail(for name: String, group: NativeProxyGroup, readyOffline: Bool, protocols: [String: String]) -> String? {
     var parts: [String] = []
-    if let protocolLabel = nodexProtocolLabel(store.nodeProtocol(for: name)) { parts.append(protocolLabel) }
+    if let protocolLabel = nodexProtocolLabel(protocols[name]) { parts.append(protocolLabel) }
     if name == group.displayedNow { parts.append(readyOffline ? "当前预选" : "当前节点") }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }

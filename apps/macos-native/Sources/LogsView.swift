@@ -140,10 +140,12 @@ private struct LogDisplay {
     failed = text.localizedCaseInsensitiveContains("error") || text.localizedCaseInsensitiveContains("failed") || text.contains("失败") || text.contains("超时") || text.contains("error:")
   }
 
+  private static let dialRegex = try! NSRegularExpression(
+    pattern: #"^\[(TCP|UDP)\]\s+dial\s+(.+?)\s+\(match\s+([^)]+)\)\s+(.+?)\s+-->\s+([^\s]+)(?:\s+error:\s*([\s\S]+))?$"#
+  )
+
   private static func parseDial(_ text: String) -> (title: String, details: [String], failed: Bool)? {
-    let pattern = #"^\[(TCP|UDP)\]\s+dial\s+(.+?)\s+\(match\s+([^)]+)\)\s+(.+?)\s+-->\s+([^\s]+)(?:\s+error:\s*([\s\S]+))?$"#
-    guard let regex = try? NSRegularExpression(pattern: pattern),
-          let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+    guard let match = Self.dialRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
           match.numberOfRanges >= 6 else { return nil }
     func group(_ index: Int) -> String {
       guard index < match.numberOfRanges, let range = Range(match.range(at: index), in: text) else { return "" }
@@ -249,18 +251,7 @@ private struct LogRow: View {
   }
 
   private static func timestamp(_ value: String?) -> String {
-    guard let value else { return "-- --:--:--" }
-    let parser = ISO8601DateFormatter()
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var date = parser.date(from: value)
-    if date == nil {
-      parser.formatOptions = [.withInternetDateTime]
-      date = parser.date(from: value)
-    }
-    guard let date else { return value }
-    let formatter = DateFormatter()
-    formatter.dateFormat = "MM-dd HH:mm:ss"
-    return formatter.string(from: date)
+    nodexLogTimestamp(value)
   }
 }
 

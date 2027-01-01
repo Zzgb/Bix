@@ -1,5 +1,42 @@
 import Foundation
 
+/// 全部格式化器集中缓存：DateFormatter/ISO8601 创建成本高，禁止在渲染或轮询路径里反复新建。
+/// 仅在主线程使用。
+private enum NodexFormatters {
+  static let elapsedParser: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }()
+  static let elapsedParserNoFraction: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+  }()
+  static let expiryOutput: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "zh_CN")
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+  }()
+  static let todayKey: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+  }()
+  static let dateTimeOutput: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "MM-dd HH:mm"
+    return formatter
+  }()
+  static let logTimestampOutput: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "MM-dd HH:mm:ss"
+    return formatter
+  }()
+}
+
 /// 与主界面共用的字节格式：1024 进制，B 不带小数，其余最多两位小数。
 func nodexBytes(_ value: Int64?, suffix: String = "") -> String {
   guard let value, value >= 0 else { return "—" }
@@ -22,13 +59,8 @@ func nodexBytes(_ value: Int64?, suffix: String = "") -> String {
 /// 运行时长：内核 startedAt 为 RFC3339（Go 可能带纳秒小数），按本地当前时间折算 HH:MM:SS。
 func nodexElapsed(_ startedAt: String?, now: Date = Date()) -> String {
   guard let startedAt else { return "—" }
-  let formatter = ISO8601DateFormatter()
-  formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  var start = formatter.date(from: startedAt)
-  if start == nil {
-    formatter.formatOptions = [.withInternetDateTime]
-    start = formatter.date(from: startedAt)
-  }
+  var start = NodexFormatters.elapsedParser.date(from: startedAt)
+  if start == nil { start = NodexFormatters.elapsedParserNoFraction.date(from: startedAt) }
   guard let start else { return "—" }
   let seconds = max(0, Int(now.timeIntervalSince(start)))
   let hours = seconds / 3600
@@ -42,31 +74,30 @@ func nodexExpiry(_ expire: Int64?) -> String? {
   guard let expire, expire > 0 else { return nil }
   let seconds = expire > 1_000_000_000_000 ? Double(expire) / 1000 : Double(expire)
   let date = Date(timeIntervalSince1970: seconds)
-  let formatter = DateFormatter()
-  formatter.locale = Locale(identifier: "zh_CN")
-  formatter.dateFormat = "yyyy-MM-dd"
-  return formatter.string(from: date)
+  return NodexFormatters.expiryOutput.string(from: date)
 }
 
 /// 当前时间的中文短格式，供「今日已用」「运行时长」等概览行使用。
 func nodexTodayKey(_ date: Date = Date()) -> String {
-  let formatter = DateFormatter()
-  formatter.locale = Locale(identifier: "en_US_POSIX")
-  formatter.dateFormat = "yyyy-MM-dd"
-  return formatter.string(from: date)
+  NodexFormatters.todayKey.string(from: date)
 }
 
 /// ISO8601 时间转本地 "MM-dd HH:mm"；无法解析返回 nil。
 func nodexDateTime(_ value: String?) -> String? {
   guard let value, !value.isEmpty else { return nil }
-  let parser = ISO8601DateFormatter()
-  parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  var date = parser.date(from: value)
-  if date == nil { parser.formatOptions = [.withInternetDateTime]; date = parser.date(from: value) }
+  var date = NodexFormatters.elapsedParser.date(from: value)
+  if date == nil { date = NodexFormatters.elapsedParserNoFraction.date(from: value) }
   guard let date else { return nil }
-  let formatter = DateFormatter()
-  formatter.dateFormat = "MM-dd HH:mm"
-  return formatter.string(from: date)
+  return NodexFormatters.dateTimeOutput.string(from: date)
+}
+
+/// 内核日志时间转本地 "MM-dd HH:mm:ss"；无法解析原样返回，供日志行与本地文件共用。
+func nodexLogTimestamp(_ value: String?) -> String {
+  guard let value else { return "-- --:--:--" }
+  var date = NodexFormatters.elapsedParser.date(from: value)
+  if date == nil { date = NodexFormatters.elapsedParserNoFraction.date(from: value) }
+  guard let date else { return value }
+  return NodexFormatters.logTimestampOutput.string(from: date)
 }
 
 /// 将内核/订阅中的节点 type 统一为界面展示的协议名。

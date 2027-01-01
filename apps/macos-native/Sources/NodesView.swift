@@ -153,9 +153,10 @@ struct NodesView: View {
         Text("这个策略组没有可手动选择的节点。")
           .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.8))
       } else {
+        let protocolByName = store.nodeProtocolsByName()
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: .infinity), spacing: 10)], spacing: 10) {
           ForEach(group.nodeNames, id: \.self) { name in
-            NodeCard(name: name, protocolType: store.nodeProtocol(for: name), selected: name == group.displayedNow, latencyState: store.latencyState(for: name), busy: store.busy) {
+            NodeCard(name: name, protocolType: protocolByName[name], selected: name == group.displayedNow, latencyState: store.latencyState(for: name), busy: store.busy) {
               if store.isRunning {
                 store.selectNode(group: group.name, node: name)
               } else {
