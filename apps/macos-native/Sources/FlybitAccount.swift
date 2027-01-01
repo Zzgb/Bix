@@ -34,24 +34,24 @@ struct FlybitAccountError: LocalizedError {
   var errorDescription: String? { message }
 }
 
-/// Flybit 登录凭据的钥匙串只读访问（登录钥匙串的通用密码项，服务名按站点区分）；应用不写入、不修改系统钥匙串。
+/// Flybit 登录凭据的钥匙串访问：统一使用固定服务名 io.github.zzgb.bix 保存账号密码，
+/// 不按站点/服务商区分，多个面板的账号都在同一个服务名下；应用只读写自己的服务名条目，不碰其他条目。
 enum FlybitKeychain {
-  static func service(for baseUrl: String) -> String {
-    "io.github.zzgb.bix.flybit." + (URL(string: baseUrl)?.host ?? baseUrl)
-  }
-
-  /// 读取该站点已保存的账号名列表（只读属性、不读取密码，不会触发系统授权弹窗）。
-  static func accounts(baseUrl: String) -> [String] {
+  /// 读取已保存的账号名列表（只读属性、不读取密码，不会触发系统授权弹窗）。
+  static func accounts() -> [String] {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrService as String: service,
       kSecReturnAttributes as String: true,
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
     var result: CFTypeRef?
     guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
-    return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
   }
+
+  /// 固定服务名：所有面板的登录凭据统一存这里。
+  static let service = "io.github.zzgb.bix"
 
   enum PasswordResult {
     case success(String)
@@ -61,10 +61,10 @@ enum FlybitKeychain {
 
   /// 读取指定账号的密码；调用前必须先通过系统身份验证（触控 ID / 系统密码）。
   /// 区分「钥匙串里没有这条记录」与「读取失败/被系统拒绝」，便于给出准确提示。
-  static func password(baseUrl: String, account: String) -> PasswordResult {
+  static func password(account: String) -> PasswordResult {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrService as String: service,
       kSecAttrAccount as String: account,
       kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitOne,
@@ -77,10 +77,11 @@ enum FlybitKeychain {
   }
 
   /// 保存/更新账号密码到登录钥匙串（通用密码项，本机可访问）。已存在同账号记录时更新密码。
-  static func savePassword(baseUrl: String, account: String, password: String) -> Bool {
+  /// 同一账号在多个面板使用同一密码时天然共享一条记录，与浏览器保存密码的习惯一致。
+  static func savePassword(account: String, password: String) -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrService as String: service,
       kSecAttrAccount as String: account,
     ]
     let update: [String: Any] = [kSecValueData as String: Data(password.utf8)]
@@ -93,11 +94,11 @@ enum FlybitKeychain {
     return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
   }
 
-  /// 旧版本曾把 CloudFlare 中转占位符当账号写进钥匙串；保存真实凭据时顺手清掉同站点旧占位记录。
-  static func deleteLegacyPlaceholderCredential(baseUrl: String) {
+  /// 旧版本曾把 CloudFlare 中转占位符当账号写进钥匙串；保存真实凭据时顺手清掉旧占位记录。
+  static func deleteLegacyPlaceholderCredential() {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service(for: baseUrl),
+      kSecAttrService as String: service,
       kSecAttrAccount as String: "CloudFlare_OHTTP_Relay",
     ]
     SecItemDelete(query as CFDictionary)
@@ -117,6 +118,7 @@ private struct APIHTTPError: Error {
 
 /// 连接页的导入模型：订阅链接导入 / Flybit（FBoard）账号登录。
 /// 账号登录只用于当场获取订阅链接：令牌只存在内存里，不写入任何存储，关闭弹窗或重启后不保留登录状态。
+/// 登录凭据（账号密码）可经用户同意保存进登录钥匙串（固定服务名 io.github.zzgb.bix，不按服务商区分）。
 @MainActor
 final class FlybitAccountModel: ObservableObject {
   @Published var mode: ImportMode = .link
@@ -177,7 +179,7 @@ final class FlybitAccountModel: ObservableObject {
 
   /// 读取钥匙串里当前站点已保存的账号名；密码不在这里读取，要等用户通过触控 ID/系统认证后再填入。
   func loadKeychainAccounts() {
-    let accounts = FlybitKeychain.accounts(baseUrl: baseUrl)
+    let accounts = FlybitKeychain.accounts()
     if accounts != keychainAccounts { keychainAccounts = accounts }
   }
 
@@ -197,7 +199,7 @@ final class FlybitAccountModel: ObservableObject {
       case .authorized:
         break
       }
-      switch FlybitKeychain.password(baseUrl: baseUrl, account: account) {
+      switch FlybitKeychain.password(account: account) {
       case .success(let saved):
         identifier = account
         password = saved
@@ -474,7 +476,7 @@ final class FlybitAccountModel: ObservableObject {
   private func offerKeychainSaveIfNeeded() {
     guard let account = pendingAccount, !account.isEmpty,
           let secret = pendingPassword, !secret.isEmpty, !baseUrl.isEmpty else { return }
-    let known = FlybitKeychain.accounts(baseUrl: baseUrl)
+    let known = FlybitKeychain.accounts()
     let alreadySaved = known.contains(account)
     if !alreadySaved {
       let alert = NSAlert()
@@ -484,11 +486,11 @@ final class FlybitAccountModel: ObservableObject {
       alert.addButton(withTitle: "不保存")
       guard alert.runModal() == .alertFirstButtonReturn else { return }
     }
-    guard FlybitKeychain.savePassword(baseUrl: baseUrl, account: account, password: secret) else {
+    guard FlybitKeychain.savePassword(account: account, password: secret) else {
       CoreStore.shared.flash("保存登录凭据到钥匙串失败")
       return
     }
-    FlybitKeychain.deleteLegacyPlaceholderCredential(baseUrl: baseUrl)
+    FlybitKeychain.deleteLegacyPlaceholderCredential()
     if !alreadySaved { CoreStore.shared.flash("已保存登录凭据到登录钥匙串，下次登录可一键填入") }
     loadKeychainAccounts()
   }
