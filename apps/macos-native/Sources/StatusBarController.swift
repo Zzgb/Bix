@@ -68,6 +68,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
   }
 
   @objc private func togglePopover(_ sender: Any?) {
+    // 双击状态栏图标：直接打开主窗口（先收起面板）。
+    if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount >= 2 {
+      closePopover()
+      NativeAppDelegate.shared?.showMainWindow()
+      return
+    }
     if popover.isShown {
       closePopover()
     } else {

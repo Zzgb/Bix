@@ -41,10 +41,16 @@ final class CoreStore: ObservableObject {
   private let connectionPageSizeKey = "nodex.native.connections.page-size"
   private let resumeOnLaunchKey = "nodex.native.resume-on-launch"
   private var shouldResumeAfterRelaunch = false
+  /// 单条连接在菜单里的实时速率（字节/秒），上传与下载分开。
+  struct MenuConnectionRate: Equatable {
+    var up: Int64
+    var down: Int64
+  }
+
   /// 菜单栏活跃连接列表（只取最新 N 条）与按连接 id 的实时速率（字节/秒）。
   @Published private(set) var menuConnections: [NativeConnectionRecord] = []
-  @Published private(set) var menuConnectionRates: [String: Int64] = [:]
-  private var menuConnectionSamples: [String: (bytes: Int64, at: Date)] = [:]
+  @Published private(set) var menuConnectionRates: [String: MenuConnectionRate] = [:]
+  private var menuConnectionSamples: [String: (up: Int64, down: Int64, at: Date)] = [:]
   /// 从菜单跳转到首页时要定位高亮的连接；token 每次自增以便重复触发。
   @Published private(set) var focusedConnectionId: String?
   @Published private(set) var focusedConnectionToken = 0
@@ -1322,17 +1328,21 @@ final class CoreStore: ObservableObject {
       let decoded = try JSONDecoder().decode(NativeConnectionPage.self, from: data)
       let rows = decoded.rows ?? []
       let now = Date()
-      var rates: [String: Int64] = [:]
-      var samples: [String: (bytes: Int64, at: Date)] = [:]
+      var rates: [String: MenuConnectionRate] = [:]
+      var samples: [String: (up: Int64, down: Int64, at: Date)] = [:]
       for row in rows {
-        let bytes = (row.upload ?? 0) + (row.download ?? 0)
+        let up = row.upload ?? 0
+        let down = row.download ?? 0
         if let previous = menuConnectionSamples[row.id] {
           let elapsed = now.timeIntervalSince(previous.at)
           if elapsed >= 0.4 {
-            rates[row.id] = Int64(Double(max(0, bytes - previous.bytes)) / elapsed)
+            rates[row.id] = MenuConnectionRate(
+              up: Int64(Double(max(0, up - previous.up)) / elapsed),
+              down: Int64(Double(max(0, down - previous.down)) / elapsed)
+            )
           }
         }
-        samples[row.id] = (bytes, now)
+        samples[row.id] = (up, down, now)
       }
       menuConnections = rows
       menuConnectionRates = rates

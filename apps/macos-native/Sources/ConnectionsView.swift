@@ -73,28 +73,34 @@ struct ConnectionsSection: View {
     .overlay(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous).strokeBorder(NodexTheme.cardBorder, lineWidth: 1))
     .clipShape(RoundedRectangle(cornerRadius: model.expanded ? 18 : 19, style: .continuous))
     .onDisappear { store.clearConnectionsCache() }
-    .onChange(of: store.focusedConnectionToken) { _, _ in
-      guard let id = store.focusedConnectionId else { return }
-      withAnimation(.easeInOut(duration: 0.2)) { model.expanded = true }
-      Task { @MainActor in
-        // 菜单列表按时间倒序取最新几条，目标连接通常就在第一页；等列表刷新出来再定位。
-        store.setConnectionsPage(0)
-        try? await Task.sleep(nanoseconds: 1_400_000_000)
-        model.flashId = id
-        scrollTo("conn-\(id)")
-        for step in [0.30, 0.08, 0.30, 0.08, 0.22] {
-          model.flashOpacity = step
-          try? await Task.sleep(nanoseconds: 300_000_000)
-        }
-        model.flashOpacity = 0
-      }
-    }
+    .onChange(of: store.focusedConnectionToken) { _, _ in applyPendingFocus() }
+    .onAppear { applyPendingFocus() }
     .task(id: "\(model.expanded)-\(store.isRunning)-\(store.isInteractive)") {
       guard model.expanded, store.isInteractive, store.isRunning else { return }
       while !Task.isCancelled, store.isInteractive, store.isRunning, model.expanded {
         await store.refreshConnections()
         do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
       }
+    }
+  }
+
+  /// 菜单里点了某条连接：展开列表、回到第一页、滚动定位并闪烁。
+  /// 主窗口若停在别的页面，切回首页后连接区才出现，所以 onAppear 也要补做一次。
+  private func applyPendingFocus() {
+    guard let id = store.focusedConnectionId, model.handledFocusToken != store.focusedConnectionToken else { return }
+    model.handledFocusToken = store.focusedConnectionToken
+    withAnimation(.easeInOut(duration: 0.2)) { model.expanded = true }
+    Task { @MainActor in
+      // 菜单列表按时间倒序取最新几条，目标连接通常就在第一页；等列表刷新出来再定位。
+      store.setConnectionsPage(0)
+      try? await Task.sleep(nanoseconds: 1_400_000_000)
+      model.flashId = id
+      scrollTo("conn-\(id)")
+      for step in [0.30, 0.08, 0.30, 0.08, 0.22] {
+        model.flashOpacity = step
+        try? await Task.sleep(nanoseconds: 300_000_000)
+      }
+      model.flashOpacity = 0
     }
   }
 
@@ -163,6 +169,8 @@ private final class ConnectionsViewModel: ObservableObject {
   /// 从菜单跳转过来要高亮的连接 id 与当前闪烁透明度。
   @Published var flashId: String?
   @Published var flashOpacity: Double = 0
+  /// 已处理过的跳转 token，避免重复触发。
+  @Published var handledFocusToken = 0
 }
 
 private struct ConnectionRow: View {

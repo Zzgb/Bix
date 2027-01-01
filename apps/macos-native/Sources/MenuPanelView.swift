@@ -142,6 +142,7 @@ private struct MainMenuContent: View {
       Divider().opacity(0.5)
       VStack(spacing: 10) {
         notices
+        modeSection
         if prefs.hasAnyOverview { overviewCapsule }
         if prefs.menuConnectionsMode == "list" { connectionsCapsule }
         actions
@@ -247,11 +248,8 @@ private struct MainMenuContent: View {
                   .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary)
                   .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 6)
-                Text(menuConnectionRateText(row))
-                  .font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary.opacity(0.86)).monospacedDigit()
-                Text(menuConnectionRuleText(row))
-                  .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.accentColor)
-                  .lineLimit(1)
+                menuRateLabel(systemName: "arrow.up", value: store.menuConnectionRates[row.id]?.up)
+                menuRateLabel(systemName: "arrow.down", value: store.menuConnectionRates[row.id]?.down)
               }
               .padding(.horizontal, 8).padding(.vertical, 5)
               .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(NodexTheme.subtleFill))
@@ -292,14 +290,26 @@ private struct MainMenuContent: View {
     return "未知目标"
   }
 
-  private func menuConnectionRateText(_ row: NativeConnectionRecord) -> String {
-    guard let rate = store.menuConnectionRates[row.id] else { return "—" }
-    return nodexBytes(rate, suffix: "/s")
+  /// 上传/下载速率：箭头图标 + 数值，不写文字标签。
+  private func menuRateLabel(systemName: String, value: Int64?) -> some View {
+    HStack(spacing: 2) {
+      Image(systemName: systemName)
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(.secondary)
+      Text(value.map { nodexBytes($0, suffix: "/s") } ?? "—")
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.primary.opacity(0.86))
+        .monospacedDigit()
+    }
   }
 
-  private func menuConnectionRuleText(_ row: NativeConnectionRecord) -> String {
-    guard let rule = row.rule, !rule.isEmpty else { return "—" }
-    return rule
+  /// 出站模式：放在面板最上方（第一个胶囊之上），因为它最常切换。
+  private var modeSection: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      PanelSectionTitle("出站模式")
+      PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
+        .padding(.horizontal, 4)
+    }
   }
 
   private var actions: some View {
@@ -320,10 +330,15 @@ private struct MainMenuContent: View {
         }
       }
 
-      PanelSectionTitle("出站模式")
-      PanelModeCapsule(selected: store.mode, enabled: store.canSwitchMode) { next in store.setMode(next) }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 6)
+      if prefs.showTerminalCommand, store.showsTerminalCommand {
+        PanelActionRow(
+          symbol: "doc.on.doc",
+          title: "复制终端代理命令",
+          detail: store.terminalCommand == nil ? "本地端口不可用" : "HTTP 与 SOCKS 环境变量"
+        ) {
+          store.copyTerminalCommand()
+        }
+      }
 
       if prefs.showQuickSwitches {
         VStack(spacing: 1) {
@@ -344,16 +359,6 @@ private struct MainMenuContent: View {
           }
         }
         .padding(.bottom, 4)
-      }
-
-      if prefs.showTerminalCommand, store.showsTerminalCommand {
-        PanelActionRow(
-          symbol: "doc.on.doc",
-          title: "复制终端代理命令",
-          detail: store.terminalCommand == nil ? "本地端口不可用" : "HTTP 与 SOCKS 环境变量"
-        ) {
-          store.copyTerminalCommand()
-        }
       }
 
       Divider().padding(.vertical, 6).opacity(0.5)

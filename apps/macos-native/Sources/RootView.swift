@@ -71,6 +71,10 @@ struct RootView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .ignoresSafeArea(.container, edges: [.top, .bottom])
+    .onChange(of: store.focusedConnectionToken) { _, _ in
+      // 菜单里点了某条连接：先切回首页，连接区出现后自行定位高亮。
+      navigation.page = .home
+    }
     .overlay(alignment: .top) {
       if let toast = store.toast {
         NodexNotice(
