@@ -176,3 +176,13 @@ rm -f -- "$final"
 TMPDIR=/private/tmp hdiutil create -srcfolder "$payload_dir" -format UDZO -volname "Bix" -size 160m -ov "$final" >/dev/null
 rm -rf -- "$payload_dir"
 printf '%s\n' "$final"
+
+# 同步 Homebrew cask：版本号与本次 DMG 的校验和。
+# cask 只有在这个 DMG 发布到 GitHub Release 之后才能提交并推送，否则 brew 用户会校验失败。
+cask_file="$root/Casks/bix.rb"
+if [[ -f "$cask_file" ]]; then
+  dmg_sha="$(shasum -a 256 "$final" | awk '{print $1}')"
+  sed -i '' -E "s|^  version \".*\"|  version \"$marketing_version\"|; s|^  sha256 \".*\"|  sha256 \"$dmg_sha\"|" "$cask_file"
+  echo "==> 已同步 Casks/bix.rb：version $marketing_version，sha256 $dmg_sha"
+  echo "    注意：只有把这个 DMG 发布到 GitHub Release 之后，才能提交并推送 cask"
+fi
