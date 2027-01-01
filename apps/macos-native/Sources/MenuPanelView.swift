@@ -128,19 +128,21 @@ private struct MainMenuContent: View {
   @ObservedObject var layout: MenuPanelLayout
   let closePopover: () -> Void
 
+  /// 统一间距：顶部块、胶囊与动作行之间一律 8pt，不再各用一套。
+  private static let blockSpacing: CGFloat = 8
+
   var body: some View {
     VStack(spacing: 0) {
-      VStack(spacing: 0) {
+      VStack(spacing: Self.blockSpacing) {
         topBlock
-        VStack(spacing: 10) {
-          notices
-          if prefs.hasAnyOverview { overviewCapsule }
-          if prefs.menuConnectionsMode == "list" { connectionsCapsule }
-          actionsPrefix
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+        notices
+        if prefs.hasAnyOverview { overviewCapsule }
+        if prefs.menuConnectionsMode == "list" { connectionsCapsule }
+        actionsPrefix
       }
+      .padding(.horizontal, 12)
+      .padding(.top, 10)
+      .padding(.bottom, 10)
       .background(
         GeometryReader { proxy in
           Color.clear.preference(key: MainMenuHeightKey.self, value: proxy.size.height)
@@ -148,6 +150,7 @@ private struct MainMenuContent: View {
       )
       actionsTail
         .padding(.horizontal, 12)
+        .padding(.top, Self.blockSpacing)
         .padding(.bottom, 10)
     }
   }
@@ -187,9 +190,6 @@ private struct MainMenuContent: View {
           .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
       )
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 2)
   }
 
   @ViewBuilder private var notices: some View {
@@ -320,7 +320,7 @@ private struct MainMenuContent: View {
 
   /// 动作区上半：默认高度内可见，到「复制终端代理命令」为止。
   private var actionsPrefix: some View {
-    VStack(spacing: 2) {
+    VStack(spacing: Self.blockSpacing) {
       PanelActionRow(
         symbol: "sidebar.right",
         title: "订阅与节点",
@@ -352,7 +352,7 @@ private struct MainMenuContent: View {
 
   /// 动作区下半：快捷开关与打开主窗口/退出，超出默认高度，需滚动查看。
   private var actionsTail: some View {
-    VStack(spacing: 2) {
+    VStack(spacing: Self.blockSpacing) {
       if prefs.showQuickSwitches {
         VStack(spacing: 1) {
           if prefs.showSystemProxySwitch {
