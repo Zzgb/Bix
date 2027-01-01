@@ -128,8 +128,8 @@ private struct MainMenuContent: View {
   @ObservedObject var layout: MenuPanelLayout
   let closePopover: () -> Void
 
-  /// 统一间距：顶部块、胶囊与动作行之间一律 8pt，不再各用一套。
-  private static let blockSpacing: CGFloat = 8
+  /// 统一间距：顶部块、胶囊与动作行之间一律 12pt（与顶部两个胶囊之间的间距一致），不再各用一套。
+  private static let blockSpacing: CGFloat = 12
 
   var body: some View {
     VStack(spacing: 0) {
@@ -158,7 +158,7 @@ private struct MainMenuContent: View {
   /// 顶部紧凑块：第一行 Bix + 指示灯 + 右上角启停按钮；
   /// 第二行把「出站模式」标题与三个模式选项包进同一个胶囊。
   private var topBlock: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Self.blockSpacing) {
       HStack(spacing: 8) {
         Circle().fill(statusColor).frame(width: 9, height: 9)
         Text("Bix").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
