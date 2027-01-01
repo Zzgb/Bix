@@ -155,7 +155,7 @@ struct NodesView: View {
       } else {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: .infinity), spacing: 10)], spacing: 10) {
           ForEach(group.nodeNames, id: \.self) { name in
-            NodeCard(name: name, selected: name == group.displayedNow, latencyState: store.latencyState(for: name), busy: store.busy) {
+            NodeCard(name: name, protocolType: store.nodeProtocol(for: name), selected: name == group.displayedNow, latencyState: store.latencyState(for: name), busy: store.busy) {
               if store.isRunning {
                 store.selectNode(group: group.name, node: name)
               } else {
@@ -235,22 +235,34 @@ private struct ChipButton: View {
 
 private struct NodeCard: View {
   let name: String
+  let protocolType: String?
   let selected: Bool
   let latencyState: NodeLatencyState
   let busy: Bool
   let action: () -> Void
 
+  private var protocolLabel: String? { nodexProtocolLabel(protocolType) }
+
   var body: some View {
     Button(action: action) {
       HStack(alignment: .center, spacing: 10) {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
           Text(name)
             .font(.system(size: 13, weight: selected ? .semibold : .medium))
             .foregroundStyle(.primary)
             .lineLimit(2)
             .multilineTextAlignment(.leading)
-          if selected {
-            Text("当前所选").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.accentColor)
+          HStack(spacing: 6) {
+            if let protocolLabel {
+              Text(protocolLabel)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.72))
+                .padding(.horizontal, 6).padding(.vertical, 1)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+            if selected {
+              Text("当前所选").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.accentColor)
+            }
           }
         }
         Spacer(minLength: 4)

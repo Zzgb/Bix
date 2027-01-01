@@ -429,7 +429,7 @@ private struct NodeCascadePanel: View {
               ForEach(group.nodeNames, id: \.self) { name in
                 CascadeRow(
                   title: name,
-                  detail: name == group.displayedNow ? (readyOffline ? "当前预选" : "当前节点") : nil,
+                  detail: nodeDetail(for: name, group: group, readyOffline: readyOffline),
                   selected: name == group.displayedNow,
                   showsChevron: false,
                   latency: store.latencyState(for: name)
@@ -453,6 +453,13 @@ private struct NodeCascadePanel: View {
       }
     }
     .frame(width: 250)
+  }
+
+  private func nodeDetail(for name: String, group: NativeProxyGroup, readyOffline: Bool) -> String? {
+    var parts: [String] = []
+    if let protocolLabel = nodexProtocolLabel(store.nodeProtocol(for: name)) { parts.append(protocolLabel) }
+    if name == group.displayedNow { parts.append(readyOffline ? "当前预选" : "当前节点") }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 }
 

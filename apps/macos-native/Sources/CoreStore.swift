@@ -2382,6 +2382,18 @@ final class CoreStore: ObservableObject {
     return result
   }
 
+  /// 节点所属协议（原始 type）：优先运行快照，其次策略组成员与离线预览节点。
+  func nodeProtocol(for name: String) -> String? {
+    if let type = snapshot?.nodes?.first(where: { $0.name == name })?.type, !type.isEmpty { return type }
+    let groupList = isRunning ? groups : offlineProjectedGroups
+    for group in groupList {
+      if let member = group.members?.first(where: { $0.name == name && ($0.kind ?? "node") == "node" }),
+         let type = member.type, !type.isEmpty { return type }
+    }
+    if let type = offlinePreview?.nodes.first(where: { $0.name == name })?.type, !type.isEmpty { return type }
+    return nil
+  }
+
   func latencyState(for name: String) -> NodeLatencyState {
     if latencyTestingNodes.contains(name) { return .testing }
     guard let result = validLatencyResult(for: name) else { return .untested }

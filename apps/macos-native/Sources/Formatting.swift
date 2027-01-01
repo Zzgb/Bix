@@ -68,3 +68,38 @@ func nodexDateTime(_ value: String?) -> String? {
   formatter.dateFormat = "MM-dd HH:mm"
   return formatter.string(from: date)
 }
+
+/// 将内核/订阅中的节点 type 统一为界面展示的协议名。
+func nodexProtocolLabel(_ raw: String?) -> String? {
+  guard let raw else { return nil }
+  let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !value.isEmpty else { return nil }
+  switch value.lowercased() {
+  case "shadowsocks", "ss": return "Shadowsocks (SS)"
+  case "shadowsocksr", "ssr": return "ShadowsocksR (SSR)"
+  case "snell": return "Snell"
+  case "socks5", "socks": return "SOCKS5"
+  case "http", "https": return "HTTP"
+  case "vmess": return "VMess"
+  case "vless": return "VLESS"
+  case "trojan": return "Trojan"
+  case "hysteria", "hy": return "Hysteria"
+  case "hysteria2", "hy2": return "Hysteria2"
+  case "wireguard", "wg": return "WireGuard"
+  case "tuic": return "TUIC"
+  case "ssh": return "SSH"
+  case "mieru": return "Mieru"
+  case "anytls": return "AnyTLS"
+  case "sudoku": return "Sudoku"
+  case "masque": return "MASQUE"
+  case "trusttunnel": return "TrustTunnel"
+  case "shadowquic": return "ShadowQUIC"
+  case "openvpn": return "OpenVPN"
+  case "tailscale": return "Tailscale"
+  case "zerotier": return "ZeroTier"
+  case "easytier": return "EasyTier"
+  case "gostrelay", "gost-relay", "gost_relay": return "Gost Relay"
+  case "rematch": return "Rematch"
+  default: return value
+  }
+}
