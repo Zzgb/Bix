@@ -373,11 +373,11 @@ private struct ProfileEditorSheet: View {
         VStack(alignment: .leading, spacing: 8) {
           Text("订阅链接").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.78))
           TextField("https://…", text: $model.url).textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).disabled(model.busy)
-          Text("保存后会从新链接重新下载配置；只有下载并校验成功才替换这条订阅，失败会保留原配置。若新链接已被其他订阅使用会阻止重复。")
+          Text("保存后从新链接重新下载，校验成功才替换。")
             .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
         }
       } else {
-        Text("本地文件只能修改显示名称；需要更换配置内容请在「添加订阅 → 本地文件」重新导入。")
+        Text("本地文件只能改名称，换内容请重新导入。")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
       }
       if let error = model.errorMessage {

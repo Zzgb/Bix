@@ -338,7 +338,7 @@ struct RulesView: View {
 
   @ViewBuilder private var customSection: some View {
     if customRules.isEmpty {
-      NodexNotice(symbol: "square.and.pencil", text: store.activeCustomRules.isEmpty ? "暂无自定义规则。点右上角「新增规则」或「导入规则…」，也可以在菜单栏用「添加规则…」按前台应用/浏览器域名预填。" : "没有匹配的规则。", tint: .secondary)
+      NodexNotice(symbol: "square.and.pencil", text: store.activeCustomRules.isEmpty ? "暂无自定义规则，可点右上角新增或导入。" : "没有匹配的规则。", tint: .secondary)
     } else {
       VStack(alignment: .leading, spacing: 10) {
         VStack(spacing: 0) {
@@ -381,8 +381,6 @@ struct RulesView: View {
         if finalPageCount > 1 {
           PagerBar(page: safeFinalPage, pageCount: finalPageCount, onPrev: { model.finalPage = max(0, safeFinalPage - 1) }, onNext: { model.finalPage = min(finalPageCount - 1, safeFinalPage + 1) })
         }
-        Text("每页 \(Self.finalPageSize) 条；订阅刷新或定时更新后最终规则会自动重读最新配置。停用状态保存在本机并在下次连接生效。")
-          .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76))
       }
     }
   }

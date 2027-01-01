@@ -112,19 +112,8 @@ struct SettingsView: View {
       Text(model.section.title)
         .font(.system(size: 22, weight: .bold, design: .rounded))
         .foregroundStyle(.primary)
-      Text(detailSubtitle)
-        .font(.system(size: 12.5, weight: .medium))
-        .foregroundStyle(.primary.opacity(0.74))
     }
     .padding(.bottom, 2)
-  }
-
-  private var detailSubtitle: String {
-    switch model.section {
-    case .menuBar: return "菜单栏面板显示内容与快捷入口"
-    case .general: return "内存保护、订阅更新、连接与数据、外观与窗口、权限"
-    case .about: return "版本、内核与当前订阅"
-    }
   }
 
   @ViewBuilder private var detailContent: some View {
@@ -141,25 +130,25 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 12) {
         Text("显示信息").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
         VStack(alignment: .leading, spacing: 14) {
-          SettingsToggleRow(title: "实时速率", subtitle: "上传与下载速率合为一项、共用一个开关", isOn: $prefs.showRates)
-          SettingsToggleRow(title: "今日流量", subtitle: "当前订阅今天的本地上传与下载合计", isOn: $prefs.showTodayTraffic)
-          SettingsToggleRow(title: "订阅流量与到期", subtitle: "订阅返回的已用、总量与到期时间", isOn: $prefs.showSubscriptionUsage)
-          SettingsToggleRow(title: "当前策略", subtitle: "显示当前策略组及其所选节点", isOn: $prefs.showPolicyGroup)
-          SettingsToggleRow(title: "活跃连接数", subtitle: "当前内核中的活跃连接数量", isOn: $prefs.showActiveConnections)
-          SettingsToggleRow(title: "本地端口", subtitle: "Mixed / HTTP / SOCKS 监听端口", isOn: $prefs.showLocalPorts)
-          SettingsToggleRow(title: "内存与运行时间", subtitle: "内核内存占用与本次运行时长", isOn: $prefs.showMemoryRuntime)
+          SettingsToggleRow(title: "实时速率", isOn: $prefs.showRates)
+          SettingsToggleRow(title: "今日流量", isOn: $prefs.showTodayTraffic)
+          SettingsToggleRow(title: "订阅流量与到期", isOn: $prefs.showSubscriptionUsage)
+          SettingsToggleRow(title: "当前策略", isOn: $prefs.showPolicyGroup)
+          SettingsToggleRow(title: "活跃连接数", isOn: $prefs.showActiveConnections)
+          SettingsToggleRow(title: "本地端口", isOn: $prefs.showLocalPorts)
+          SettingsToggleRow(title: "内存与运行时间", isOn: $prefs.showMemoryRuntime)
         }
         .nodexCard()
       }
       VStack(alignment: .leading, spacing: 12) {
         Text("快捷入口").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
         VStack(alignment: .leading, spacing: 14) {
-          SettingsToggleRow(title: "显示快捷开关区域", subtitle: "关闭后菜单栏面板不显示系统代理、TUN 模式、自启动等快捷开关", isOn: $prefs.showQuickSwitches)
-          SettingsToggleRow(title: "系统代理开关", subtitle: "在菜单栏快捷开关区域显示系统代理开关（需开启上一项）", isOn: $prefs.showSystemProxySwitch)
-          SettingsToggleRow(title: "TUN 模式开关", subtitle: "在菜单栏快捷开关区域显示 TUN 模式开关（需开启上一项）", isOn: $prefs.showTunSwitch)
-          SettingsToggleRow(title: "自启动开关", subtitle: "在菜单栏面板中显示自启动开关（需开启上一项）", isOn: $prefs.showStartupSwitch)
-          SettingsToggleRow(title: "复制终端代理命令", subtitle: "未开启 TUN 模式且已连接时，在面板中显示一键复制命令", isOn: $prefs.showTerminalCommand)
-          SettingsToggleRow(title: "添加规则…", subtitle: "在菜单栏面板显示快捷添加规则入口，按前台应用或浏览器当前网页域名预填", isOn: $prefs.showQuickAddRule)
+          SettingsToggleRow(title: "显示快捷开关区域", isOn: $prefs.showQuickSwitches)
+          SettingsToggleRow(title: "系统代理开关", subtitle: "需开启上一项", isOn: $prefs.showSystemProxySwitch)
+          SettingsToggleRow(title: "TUN 模式开关", subtitle: "需开启上一项", isOn: $prefs.showTunSwitch)
+          SettingsToggleRow(title: "自启动开关", subtitle: "需开启上一项", isOn: $prefs.showStartupSwitch)
+          SettingsToggleRow(title: "复制终端代理命令", subtitle: "未开启 TUN 且已连接时显示", isOn: $prefs.showTerminalCommand)
+          SettingsToggleRow(title: "为当前 App 或 URL 添加规则", isOn: $prefs.showQuickAddRule)
         }
         .nodexCard()
       }
@@ -169,19 +158,19 @@ struct SettingsView: View {
   private var menuDisplaySection: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 14) {
-        SettingsToggleRow(title: "实时速率", subtitle: "上传与下载速率合为一项、共用一个开关", isOn: $prefs.showRates)
-        SettingsToggleRow(title: "今日已用流量", subtitle: "当前订阅今天的本地上传与下载合计", isOn: $prefs.showTodayTraffic)
-        SettingsToggleRow(title: "订阅用量与到期", subtitle: "订阅返回的已用、总量与到期时间", isOn: $prefs.showSubscriptionUsage)
-        SettingsToggleRow(title: "当前策略组与节点", subtitle: "显示当前策略组及其所选节点", isOn: $prefs.showPolicyGroup)
-        SettingsToggleRow(title: "活跃连接数", subtitle: "当前内核中的活跃连接数量", isOn: $prefs.showActiveConnections)
-        SettingsToggleRow(title: "本机代理端口", subtitle: "Mixed / HTTP / SOCKS 监听端口", isOn: $prefs.showLocalPorts)
-        SettingsToggleRow(title: "内存与运行时长", subtitle: "内核内存占用与本次运行时长", isOn: $prefs.showMemoryRuntime)
+        SettingsToggleRow(title: "实时速率", isOn: $prefs.showRates)
+        SettingsToggleRow(title: "今日已用流量", isOn: $prefs.showTodayTraffic)
+        SettingsToggleRow(title: "订阅用量与到期", isOn: $prefs.showSubscriptionUsage)
+        SettingsToggleRow(title: "当前策略组与节点", isOn: $prefs.showPolicyGroup)
+        SettingsToggleRow(title: "活跃连接数", isOn: $prefs.showActiveConnections)
+        SettingsToggleRow(title: "本机代理端口", isOn: $prefs.showLocalPorts)
+        SettingsToggleRow(title: "内存与运行时长", isOn: $prefs.showMemoryRuntime)
       }
       .nodexCard()
     }
   }
 
-  /// 浏览器自动化权限：只用于「添加规则…」读取当前标签页域名；拒绝后不再自动请求。
+  /// 浏览器自动化权限：只用于「为当前 App 或 URL 添加规则」读取当前标签页域名；拒绝后不再自动请求。
   private var browserAutomationCard: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
@@ -193,7 +182,7 @@ struct SettingsView: View {
           .background(statusColor(store.browserAutomationStates[model.browserBundle]).opacity(0.12), in: Capsule())
         Spacer()
       }
-      Text("用于「添加规则…」读取浏览器当前标签页的域名；首次请求由 macOS 弹窗确认，拒绝后系统不会再次弹窗，也不会自动重复请求，可在这里重新授权或去系统设置勾选。")
+      Text("读取浏览器当前标签页域名需要 macOS 自动化授权")
         .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 10) {
         Picker("浏览器", selection: $model.browserBundle) {
@@ -228,7 +217,7 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 16) {
         SettingsToggleRow(
           title: "定时自动更新订阅",
-          subtitle: "普通订阅按间隔直接刷新；Flybit 账号订阅先向账户获取当前订阅链接，比对并更新链接后再下载配置",
+          subtitle: "到间隔自动刷新（含 Flybit 账号订阅）",
           isOn: Binding(get: { store.autoUpdateEnabled }, set: { store.setAutoUpdateEnabled($0) }),
           disabled: store.autoUpdateRunning
         )
@@ -236,7 +225,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("更新间隔").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("首次开启只建立计时基线，到达间隔后自动更新").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.74))
           }
           Spacer()
           Picker("更新间隔", selection: Binding(get: { store.autoUpdateIntervalHours }, set: { store.setAutoUpdateIntervalHours($0) })) {
@@ -255,7 +243,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("立即更新全部订阅").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("忽略等待间隔，逐个检查带链接的订阅；正在使用的配置更新后自动重连").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.74))
           }
           Spacer()
           if store.autoUpdateRunning { ProgressView().controlSize(.small) }
@@ -284,7 +271,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("客户端 + 内核内存").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("内核静态链接在本进程内；每 30 秒采样一次本进程物理内存（客户端 + 内核合计）").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
           }
           Spacer()
           Text(store.nativeFootprintBytes.map { nodexBytes(Int64($0)) } ?? "—")
@@ -293,7 +279,7 @@ struct SettingsView: View {
         Divider().opacity(0.4)
         SettingsToggleRow(
           title: "自动内存保护",
-          subtitle: "超过 180MB 自动清理明细缓存；超过 300MB 自动断开开始时间较早的活跃连接（每次最多 8 条，保留最新连接）",
+          subtitle: "超过 180MB 清理缓存，超过 300MB 断开较早连接",
           isOn: Binding(get: { store.memoryGuardEnabled }, set: { store.setMemoryGuardEnabled($0) })
         )
         if let action = store.memoryGuardLastAction {
@@ -322,7 +308,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("活跃连接每页条数").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("首页活跃连接容器每页展示 5 条或 10 条").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
           }
           Spacer(minLength: 12)
           Picker("活跃连接每页条数", selection: Binding(get: { store.connectionsPageSize }, set: { store.setConnectionsPageSize($0) })) {
@@ -335,7 +320,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("统计记录保存时长").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("本地流量日汇总最多保留天数（超过会清理更早记录；最长 180 天）").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
           }
           Spacer(minLength: 12)
           Picker("统计记录保存时长", selection: Binding(get: { store.trafficRetentionDays }, set: { store.setTrafficRetentionDays($0) })) {
@@ -350,7 +334,6 @@ struct SettingsView: View {
         HStack(spacing: 12) {
           VStack(alignment: .leading, spacing: 2) {
             Text("数据清理").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("手动清空本机运行日志或全部统计记录，操作前会二次确认").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
           }
           Spacer(minLength: 12)
           Button("清空运行日志") { model.showClearLogsConfirm = true }
@@ -374,7 +357,6 @@ struct SettingsView: View {
         HStack(alignment: .center, spacing: 14) {
           VStack(alignment: .leading, spacing: 2) {
             Text("外观模式").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-            Text("跟随系统、浅色或深色，立即应用").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
           }
           Spacer(minLength: 12)
           Picker("外观模式", selection: $prefs.appearanceMode) {
@@ -385,7 +367,7 @@ struct SettingsView: View {
           .pickerStyle(.segmented).labelsHidden().frame(width: 230)
         }
         Divider().opacity(0.4)
-        SettingsToggleRow(title: "主窗口隐藏时隐藏 Dock 图标", subtitle: "关闭主窗口或隐藏 Bix 后只保留菜单栏图标；最小化时保留 Dock 图标，重新显示主窗口后自动恢复", isOn: $prefs.hideDockIconWhenWindowHidden)
+        SettingsToggleRow(title: "主窗口隐藏时隐藏 Dock 图标", isOn: $prefs.hideDockIconWhenWindowHidden)
       }
       .nodexCard()
 
@@ -455,7 +437,7 @@ struct SettingsView: View {
 
 private struct SettingsToggleRow: View {
   let title: String
-  let subtitle: String
+  var subtitle: String? = nil
   @Binding var isOn: Bool
   var disabled = false
 
@@ -463,7 +445,9 @@ private struct SettingsToggleRow: View {
     HStack(alignment: .center, spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-        Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+        if let subtitle {
+          Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+        }
       }
       Spacer(minLength: 12)
       Toggle("", isOn: $isOn)
@@ -518,7 +502,6 @@ private struct NodeTestSettingsCard: View {
       HStack(alignment: .center) {
         VStack(alignment: .leading, spacing: 2) {
           Text("节点测速").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
-          Text("批量测试节点延迟使用的测速网址与超时（节点页与菜单栏节点列表会显示测速结果）").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
         }
         Spacer()
         Button("保存测速设置") { save() }.buttonStyle(.bordered).controlSize(.small)

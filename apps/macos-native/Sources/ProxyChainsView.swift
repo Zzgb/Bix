@@ -315,8 +315,8 @@ private struct ChainEditorView: View {
           }
           .nodexCard(padding: 14)
 
-          HopEditorCard(title: "前置代理", hint: "流量先经过这里；可选真实节点、同一订阅的策略组、已启用的链式节点（嵌套前置，最多 \(NativeProxyChainCompiler.maxNestingDepth) 层）或手动 HTTP / SOCKS5", hop: $editor.entry, catalogs: catalogs, ownerProfileId: ownerProfileId, allowsGroup: true, allowsChainEntry: true, excludedChainNames: [editor.name.trimmingCharacters(in: .whitespacesAndNewlines), editor.original.name])
-          HopEditorCard(title: "出口代理", hint: "目标网站看到的出口；必须是真实订阅节点或手动 HTTP / SOCKS5，不能选择链式节点或策略组", hop: $editor.exit, catalogs: catalogs, ownerProfileId: ownerProfileId, allowsGroup: false, allowsChainEntry: false, excludedChainNames: [])
+          HopEditorCard(title: "前置代理", hint: "可选真实节点、同订阅策略组、已启用的链式节点或手动 HTTP / SOCKS5", hop: $editor.entry, catalogs: catalogs, ownerProfileId: ownerProfileId, allowsGroup: true, allowsChainEntry: true, excludedChainNames: [editor.name.trimmingCharacters(in: .whitespacesAndNewlines), editor.original.name])
+          HopEditorCard(title: "出口代理", hint: "必须是真实订阅节点或手动 HTTP / SOCKS5", hop: $editor.exit, catalogs: catalogs, ownerProfileId: ownerProfileId, allowsGroup: false, allowsChainEntry: false, excludedChainNames: [])
 
           if let error = editor.errorMessage {
             NodexNotice(symbol: "exclamationmark.triangle.fill", text: error, tint: .orange, onDismiss: { editor.errorMessage = nil })

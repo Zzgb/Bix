@@ -81,7 +81,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("复制终端代理命令")
           }
-          Text("未开启 TUN 模式时，终端流量不会自动经过代理。需要让当前终端窗口走 Bix 时，执行下面这条命令；之后该终端里启动的程序流量才会按规则转发。")
+          Text("未开启 TUN 时终端流量不走代理，执行下面命令后该终端才走 Bix。")
             .font(.system(size: 11.5, weight: .regular))
             .foregroundStyle(.primary.opacity(0.72))
             .fixedSize(horizontal: false, vertical: true)

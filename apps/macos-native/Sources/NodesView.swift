@@ -146,7 +146,7 @@ struct NodesView: View {
             .disabled(store.latencyBatchRunning)
           if store.latencyBatchRunning { ProgressView().controlSize(.mini) }
         }
-        Text("当前：\(group.displayedNow) · 共 \(group.nodeNames.count) 个节点 · 测速网址可在 设置 → 通用 修改")
+        Text("当前：\(group.displayedNow) · 共 \(group.nodeNames.count) 个节点")
           .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.72)).lineLimit(1).truncationMode(.middle)
       }
       if group.nodeNames.isEmpty {

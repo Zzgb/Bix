@@ -677,7 +677,7 @@ struct SubscriptionImportCard: View {
           .disabled(model.busy)
         Spacer()
       }
-      Text("来源：本地文件。支持 Mihomo / Clash 的 YAML 配置，导入后保存并设为当前；只读取本地文件、不上传，不会自动连接（需要时到首页启动）；不参与在线刷新和定时更新。")
+      Text("来源：本地文件（YAML），只读本地、不上传")
         .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
     }
   }
@@ -731,7 +731,7 @@ struct SubscriptionImportCard: View {
         if model.busy { ProgressView().controlSize(.small) }
         Spacer()
       }
-      Text("来源：订阅链接。会下载配置、设为当前并连接；相同链接只更新已有项。之后用 Flybit 账号同步到同一订阅，会自动升级为 Flybit 账号来源。")
+      Text("来源：订阅链接，下载后设为当前并连接")
         .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
     }
   }
@@ -759,7 +759,7 @@ struct SubscriptionImportCard: View {
           if model.busy { ProgressView().controlSize(.small) }
           Spacer()
         }
-        Text("来源：Flybit 账号（优先级高于订阅链接）。从账号重新获取订阅链接后下载最新配置，设为当前并重连；同一订阅只更新并绑定为账号来源，不新建重复项。")
+        Text("来源：Flybit 账号，优先级高于订阅链接")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
       }
     } else if model.twoFactorChallenge != nil {
@@ -804,7 +804,7 @@ struct SubscriptionImportCard: View {
               .disabled(model.busy)
           }
         }
-        Text("来源：Flybit 账号（优先级高于订阅链接）。首次登录成功会自动获取账户订阅、导入并设为当前；该订阅若曾用链接导入，会直接接管并升级为账号来源，不重复。")
+        Text("来源：Flybit 账号，登录后自动获取并导入")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
         HStack(spacing: 10) {
           Button(model.busy ? "正在登录…" : "登录 Flybit 账号") { model.login() }
@@ -816,7 +816,7 @@ struct SubscriptionImportCard: View {
           if model.busy { ProgressView().controlSize(.small) }
           Spacer()
         }
-        Text("登录后可直接导入并重置订阅，自动设为当前连接。")
+        Text("登录后自动导入并设为当前订阅。")
           .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76))
       }
     }
