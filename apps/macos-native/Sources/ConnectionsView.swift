@@ -54,6 +54,7 @@ struct ConnectionsSection: View {
           }
           .padding(16)
         } else {
+          sortBar
           if let error = store.connectionsError {
             NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取连接失败：\(error)", tint: .orange)
               .padding(12)
@@ -78,6 +79,32 @@ struct ConnectionsSection: View {
         do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
       }
     }
+  }
+
+  private var sortBar: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+      Text("排序").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+      Picker("排序", selection: Binding(get: { store.connectionSort }, set: { store.setConnectionSort($0) })) {
+        Text("持续时间").tag("time")
+        Text("上传流量").tag("upload")
+        Text("下载流量").tag("download")
+        Text("总流量").tag("traffic")
+      }
+      .labelsHidden().pickerStyle(.menu).frame(width: 104).controlSize(.small)
+      Button { store.toggleConnectionSortDirection() } label: {
+        HStack(spacing: 4) {
+          Image(systemName: store.connectionSortDescending ? "arrow.down" : "arrow.up").font(.system(size: 10.5, weight: .semibold))
+          Text(store.connectionSortDirectionLabel).font(.system(size: 11.5, weight: .medium))
+        }
+      }
+      .buttonStyle(.bordered).controlSize(.small)
+      .help(store.connectionSort == "time" ? "切换持续时间排序方向（最短优先 / 最长优先）" : "切换流量排序方向（从高到低 / 从低到高）")
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 14).padding(.vertical, 7)
+    .background(NodexTheme.subtleFill.opacity(0.5))
+    .overlay(alignment: .bottom) { Divider().opacity(0.4) }
   }
 
   private var connectionsContent: some View {

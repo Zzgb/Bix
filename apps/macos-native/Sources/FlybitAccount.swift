@@ -411,6 +411,10 @@ final class FlybitAccountModel: ObservableObject {
     }
   }
 
+  /// 进行中的续签任务：并发调用共享同一个结果，避免两个任务同时携带同一个 refresh token
+  /// 请求续签——部分服务器对“重复使用旧 refresh token”会直接吊销整个会话。
+  private var inFlightRefresh: Task<FlybitSession, Error>?
+
   private func refreshSession(_ active: FlybitSession) async throws -> FlybitSession {
     // 另一个任务可能已经完成续签：直接采用存储里的新会话。
     if let latest = Self.loadSession(from: secureStore, key: sessionKey),
@@ -419,26 +423,37 @@ final class FlybitAccountModel: ObservableObject {
       accountDisplayName = Self.displayName(from: latest)
       return latest
     }
-    do {
-      let result = try await apiRequest(base: active.baseUrl, path: "/api/auth/refresh", method: "POST", body: ["refresh_token": active.refreshToken], token: nil)
-      guard let dictionary = result as? [String: Any] else { throw FlybitAccountError(message: "续签响应格式无效") }
-      try acceptLogin(base: active.baseUrl, result: dictionary)
-      guard let next = session else { throw FlybitAccountError(message: "续签未返回有效会话") }
-      return next
-    } catch let error as APIHTTPError where error.status == 401 {
-      // 仅当存储里仍是本次失败的旧 refresh token 时才清除会话；若已被其他任务更新则直接采用。
-      if let latest = Self.loadSession(from: secureStore, key: sessionKey), latest.refreshToken != active.refreshToken {
-        session = latest
-        accountDisplayName = Self.displayName(from: latest)
-        return latest
+    if let running = inFlightRefresh { return try await running.value }
+    let running = Task<FlybitSession, Error> { [weak self, active] () -> FlybitSession in
+      guard let self else { throw FlybitAccountError(message: "账户模型已释放") }
+      do {
+        let result = try await self.apiRequest(base: active.baseUrl, path: "/api/auth/refresh", method: "POST", body: ["refresh_token": active.refreshToken], token: nil)
+        guard let dictionary = result as? [String: Any] else { throw FlybitAccountError(message: "续签响应格式无效") }
+        try self.acceptLogin(base: active.baseUrl, result: dictionary)
+        guard let next = self.session else { throw FlybitAccountError(message: "续签未返回有效会话") }
+        return next
+      } catch let error as APIHTTPError where error.status == 401 {
+        // 仅当存储里仍是本次失败的旧 refresh token 时才清除会话；若已被其他任务更新则直接采用。
+        if let latest = Self.loadSession(from: self.secureStore, key: self.sessionKey), latest.refreshToken != active.refreshToken {
+          self.session = latest
+          self.accountDisplayName = Self.displayName(from: latest)
+          return latest
+        }
+        try? self.secureStore.remove(self.sessionKey)
+        UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
+        self.session = nil
+        self.accountSiteName = nil
+        self.accountDisplayName = nil
+        let detail = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        CoreStore.shared.flash(detail.isEmpty
+          ? "Flybit 登录已过期（服务端拒绝续签），请重新登录 Flybit 账号"
+          : "Flybit 登录已过期（服务端：\(detail)），请重新登录")
+        throw FlybitAccountError(message: "登录已过期，请重新登录 Flybit 账号")
       }
-      try? secureStore.remove(sessionKey)
-      UserDefaults.standard.set(true, forKey: FlybitSessionStorage.legacyDismissedKey)
-      session = nil
-      accountSiteName = nil
-      accountDisplayName = nil
-      throw FlybitAccountError(message: "登录已过期，请重新登录 Flybit 账号")
     }
+    inFlightRefresh = running
+    defer { inFlightRefresh = nil }
+    return try await running.value
   }
 
   // MARK: - HTTP 基础

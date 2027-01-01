@@ -5,7 +5,6 @@ import SwiftUI
 private final class LogsViewModel: ObservableObject {
   @Published var filter: String = "all"
   @Published var page: Int = 0
-  @Published var showClearConfirm = false
 }
 
 /// 运行日志区块（嵌入「日志与统计」页）：实时读取内核日志，支持级别过滤与清空。
@@ -46,12 +45,6 @@ struct LogsContent: View {
     .onDisappear { store.clearLogsCache() }
     .onChange(of: model.filter) { _, _ in model.page = 0 }
     .onChange(of: filtered.count) { _, _ in if model.page >= pageCount { model.page = max(0, pageCount - 1) } }
-    .alert("清空全部运行日志？", isPresented: $model.showClearConfirm) {
-      Button("取消", role: .cancel) {}
-      Button("清空日志", role: .destructive) { store.clearLogs() }
-    } message: {
-      Text("将删除全部运行日志且无法恢复。")
-    }
     .task(id: store.isInteractive) {
       guard store.isInteractive else { return }
       while !Task.isCancelled, store.isInteractive {
@@ -82,7 +75,7 @@ struct LogsContent: View {
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74))
       Spacer()
       Button("刷新") { Task { await store.refreshLogs() } }.buttonStyle(.bordered).controlSize(.small)
-      Button("清空日志") { model.showClearConfirm = true }.buttonStyle(.bordered).controlSize(.small).disabled(store.busy)
+      Button("查看本地文件") { store.openCoreLogFile() }.buttonStyle(.bordered).controlSize(.small)
     }
   }
 

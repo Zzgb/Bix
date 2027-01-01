@@ -31,6 +31,10 @@ final class CoreStore: ObservableObject {
   @Published private(set) var connectionsMatchedCount = 0
   @Published private(set) var connectionsPage = 0
   @Published private(set) var connectionsPageSize = 10
+  @Published private(set) var connectionSort = "time"
+  @Published private(set) var connectionSortDescending = true
+  private let connectionSortKey = "nodex.native.connections.sort"
+  private let connectionSortDescendingKey = "nodex.native.connections.sort-descending"
   var connectionsPageCount: Int { max(1, Int(ceil(Double(connectionsMatchedCount) / Double(max(1, connectionsPageSize))))) }
   @Published private(set) var trafficRetentionDays = 7
   private let connectionPageSizeKey = "nodex.native.connections.page-size"
@@ -132,6 +136,11 @@ final class CoreStore: ObservableObject {
     loadDesktopNetworkPreferences()
     let savedPageSize = UserDefaults.standard.integer(forKey: connectionPageSizeKey)
     connectionsPageSize = (savedPageSize == 5 || savedPageSize == 10) ? savedPageSize : 10
+    let savedSort = UserDefaults.standard.string(forKey: connectionSortKey) ?? "time"
+    connectionSort = ["time", "upload", "download", "traffic"].contains(savedSort) ? savedSort : "time"
+    if UserDefaults.standard.object(forKey: connectionSortDescendingKey) != nil {
+      connectionSortDescending = UserDefaults.standard.bool(forKey: connectionSortDescendingKey)
+    }
     loadAutoUpdateSettings()
     if UserDefaults.standard.object(forKey: memoryGuardEnabledKey) != nil {
       memoryGuardEnabled = UserDefaults.standard.bool(forKey: memoryGuardEnabledKey)
@@ -1248,7 +1257,7 @@ final class CoreStore: ObservableObject {
     let requestedPage = connectionsPage
     do {
       let raw = try await vpn.request("core.connectionPage", [
-        "tab": "active", "sort": "time", "descending": true, "page": requestedPage, "pageSize": connectionsPageSize,
+        "tab": "active", "sort": connectionSort, "descending": connectionSortDescending, "page": requestedPage, "pageSize": connectionsPageSize,
       ])
       guard let dictionary = raw as? [String: Any] else { return }
       let data = try JSONSerialization.data(withJSONObject: dictionary)
@@ -1269,6 +1278,26 @@ final class CoreStore: ObservableObject {
     let target = min(max(0, page), max(0, connectionsPageCount - 1))
     guard target != connectionsPage else { return }
     Task { await refreshConnections(page: target) }
+  }
+
+  func setConnectionSort(_ sort: String) {
+    guard ["time", "upload", "download", "traffic"].contains(sort), sort != connectionSort else { return }
+    connectionSort = sort
+    connectionsPage = 0
+    UserDefaults.standard.set(sort, forKey: connectionSortKey)
+    if isRunning { Task { await refreshConnections(page: 0) } }
+  }
+
+  func toggleConnectionSortDirection() {
+    connectionSortDescending.toggle()
+    connectionsPage = 0
+    UserDefaults.standard.set(connectionSortDescending, forKey: connectionSortDescendingKey)
+    if isRunning { Task { await refreshConnections(page: 0) } }
+  }
+
+  var connectionSortDirectionLabel: String {
+    if connectionSort == "time" { return connectionSortDescending ? "最短优先" : "最长优先" }
+    return connectionSortDescending ? "从高到低" : "从低到高"
   }
 
   func setConnectionsPageSize(_ size: Int) {
@@ -1313,6 +1342,30 @@ final class CoreStore: ObservableObject {
     } catch {
       logsError = describe(error)
     }
+  }
+
+  /// 本地运行日志文件：Core-tunnel/logs/core.log（跨启动追加，轮转保留 core.log.1）。
+  var coreLogFileURL: URL? {
+    #if os(macOS)
+    return try? NodexAppleConfiguration.localCheckDirectory("Core-tunnel/logs/core.log", create: false)
+    #else
+    return nil
+    #endif
+  }
+
+  func openCoreLogFile() {
+    #if os(macOS)
+    guard let url = coreLogFileURL else { flash("无法定位本地日志文件"); return }
+    if FileManager.default.fileExists(atPath: url.path) {
+      NSWorkspace.shared.open(url)
+    } else {
+      let folder = url.deletingLastPathComponent()
+      if FileManager.default.fileExists(atPath: folder.path) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      }
+      flash("尚未生成本地日志文件，连接一次后会自动创建")
+    }
+    #endif
   }
 
   func clearLogs() {
