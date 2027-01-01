@@ -1,3 +1,4 @@
+import Charts
 import Foundation
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 private final class StatisticsViewModel: ObservableObject {
   @Published var days: Int = 7
   @Published var selectedProfileId: String?
+  @Published var hoveredDay: Date?
 }
 
 /// 流量统计区块（嵌入「日志与统计」页）：按当前配置展示日汇总、趋势和域名排行。
@@ -137,12 +139,128 @@ struct StatisticsContent: View {
       if periodRows.isEmpty {
         Text("所选区间内暂无流量记录。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
       } else {
-        trendBars
+        trendReadout
+        if periodRows.count < 2 { trendBars } else { trendChart }
         Divider().opacity(0.4)
         dailyRows
       }
     }
     .nodexCard()
+  }
+
+  private var trendReadout: some View {
+    HStack(spacing: 10) {
+      legendChip(color: .blue, label: "上传")
+      legendChip(color: .green, label: "下载")
+      Spacer(minLength: 8)
+      if let hovered = hoveredRow(in: periodRows) {
+        Text("\(shortDate(hovered.date))  ↑ \(nodexBytes(hovered.upload))  ↓ \(nodexBytes(hovered.download))  合计 \(nodexBytes((hovered.upload ?? 0) + (hovered.download ?? 0)))")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(.primary.opacity(0.82))
+          .monospacedDigit()
+          .transition(.opacity)
+      } else {
+        Text("悬停查看每日明细").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
+      }
+    }
+  }
+
+  private func legendChip(color: Color, label: String) -> some View {
+    HStack(spacing: 4) {
+      Circle().fill(color.opacity(0.85)).frame(width: 7, height: 7)
+      Text(label).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.72))
+    }
+  }
+
+  /// 主流趋势样式：下载绿色渐变垫底、上传蓝色渐变叠加的平滑面积图，悬停带十字线与读数。
+  private var trendChart: some View {
+    let rows = periodRows
+    return Chart {
+      ForEach(rows, id: \.date) { row in
+        let total = (row.upload ?? 0) + (row.download ?? 0)
+        AreaMark(
+          x: .value("日期", chartDate(row.date), unit: .day),
+          y: .value("流量", total)
+        )
+        .interpolationMethod(.catmullRom)
+        .foregroundStyle(LinearGradient(colors: [Color.blue.opacity(0.30), Color.blue.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+        AreaMark(
+          x: .value("日期", chartDate(row.date), unit: .day),
+          y: .value("下载", row.download ?? 0)
+        )
+        .interpolationMethod(.catmullRom)
+        .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.34), Color.green.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+        LineMark(
+          x: .value("日期", chartDate(row.date), unit: .day),
+          y: .value("流量", total)
+        )
+        .interpolationMethod(.catmullRom)
+        .foregroundStyle(Color.blue.opacity(0.8))
+        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+      }
+      if let hovered = hoveredRow(in: rows) {
+        RuleMark(x: .value("日期", chartDate(hovered.date), unit: .day))
+          .foregroundStyle(Color.primary.opacity(0.14))
+        PointMark(
+          x: .value("日期", chartDate(hovered.date), unit: .day),
+          y: .value("流量", (hovered.upload ?? 0) + (hovered.download ?? 0))
+        )
+        .symbolSize(36)
+        .foregroundStyle(Color.blue)
+      }
+    }
+    .chartXAxis {
+      AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+        AxisGridLine().foregroundStyle(.primary.opacity(0.07))
+        AxisValueLabel(centered: true)
+          .font(.system(size: 9.5))
+          .foregroundStyle(.primary.opacity(0.62))
+      }
+    }
+    .chartYAxis {
+      AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+        AxisGridLine().foregroundStyle(.primary.opacity(0.07))
+        AxisValueLabel {
+          if let bytes = value.as(Int64.self) {
+            Text(nodexBytes(bytes))
+              .font(.system(size: 9.5))
+              .foregroundStyle(.primary.opacity(0.62))
+              .monospacedDigit()
+          }
+        }
+      }
+    }
+    .chartOverlay { proxy in
+      GeometryReader { _ in
+        Rectangle().fill(Color.clear)
+          .contentShape(Rectangle())
+          .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+              if let day = proxy.value(at: location, as: (Date, Int64).self)?.0 {
+                model.hoveredDay = day
+              }
+            case .ended:
+              model.hoveredDay = nil
+            }
+          }
+      }
+    }
+    .frame(height: 176)
+    .animation(.easeOut(duration: 0.12), value: model.hoveredDay)
+  }
+
+  private func hoveredRow(in rows: [NativeTrafficDay]) -> NativeTrafficDay? {
+    guard let day = model.hoveredDay else { return nil }
+    return rows.min { abs(chartDate($0.date).timeIntervalSince(day)) < abs(chartDate($1.date).timeIntervalSince(day)) }
+  }
+
+  private func chartDate(_ key: String) -> Date {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    formatter.dateFormat = "yyyy-MM-dd"
+    return (formatter.date(from: key) ?? Date()).addingTimeInterval(12 * 3600)
   }
 
   private var trendBars: some View {

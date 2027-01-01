@@ -8,6 +8,12 @@ struct NativeCustomRule: Codable, Identifiable, Equatable {
   var target: String
   var enabled: Bool
   var noResolve: Bool?
+  /// 命中时发系统通知；间隔内同一规则不重复提醒。
+  var notify: Bool? = nil
+  /// 通知最小间隔（秒），nil 视为 60。
+  var notifyInterval: Int? = nil
+
+  var effectiveNotifyInterval: Int { max(5, notifyInterval ?? 60) }
 
   var raw: String {
     "\(type),\(value),\(target)" + (noResolve == true ? ",no-resolve" : "")

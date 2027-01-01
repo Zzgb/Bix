@@ -521,6 +521,8 @@ private final class RuleEditorModel: ObservableObject {
   @Published var target: String
   @Published var enabled: Bool
   @Published var noResolve: Bool
+  @Published var notifyOnHit: Bool
+  @Published var notifyInterval: Int
   @Published var builtinSetId: String
 
   init(request: RuleEditorRequest) {
@@ -529,6 +531,8 @@ private final class RuleEditorModel: ObservableObject {
     target = request.rule.target
     enabled = request.rule.enabled
     noResolve = request.rule.noResolve == true
+    notifyOnHit = request.rule.notify == true
+    notifyInterval = request.rule.effectiveNotifyInterval
     builtinSetId = BuiltInRuleSets.all.first?.id ?? ""
   }
 }
@@ -612,6 +616,23 @@ private struct RuleEditorView: View {
           .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
         }
         Text("目标策略说明：\(targetLabel(model.target))").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.72))
+        Toggle("命中时通知", isOn: $model.notifyOnHit)
+          .toggleStyle(.checkbox).font(.system(size: 12.5)).foregroundStyle(.primary)
+        if model.notifyOnHit {
+          HStack(spacing: 8) {
+            Text("通知间隔").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.76))
+            Picker("通知间隔", selection: $model.notifyInterval) {
+              Text("30 秒").tag(30)
+              Text("1 分钟").tag(60)
+              Text("5 分钟").tag(300)
+              Text("15 分钟").tag(900)
+              Text("1 小时").tag(3600)
+            }
+            .labelsHidden().pickerStyle(.menu).frame(width: 104)
+            Text("间隔内多次命中只提醒一次，通知为系统右上角原生样式")
+              .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
+          }
+        }
         if supportsNoResolve {
           Toggle("仅匹配已知 IP（no-resolve，不触发 DNS 解析）", isOn: $model.noResolve).toggleStyle(.checkbox).font(.system(size: 12.5)).foregroundStyle(.primary)
         }
@@ -656,6 +677,8 @@ private struct RuleEditorView: View {
     rule.target = target
     rule.enabled = model.enabled
     rule.noResolve = supportsNoResolve && model.noResolve ? true : nil
+    rule.notify = model.notifyOnHit ? true : nil
+    rule.notifyInterval = model.notifyOnHit ? model.notifyInterval : nil
     return [rule]
   }
 

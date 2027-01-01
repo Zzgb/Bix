@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import Foundation
 import ServiceManagement
+import UserNotifications
 import SwiftUI
 
 /// 原生 macOS 客户端的核心状态。直接通过 NodexApple 的原生内核控制器
@@ -56,6 +57,13 @@ final class CoreStore: ObservableObject {
   @Published private(set) var ruleDraftRequest: RuleDraftContext?
   /// 活跃连接快捷规则的「编辑已有规则」请求：域名已被现有自定义规则覆盖时，直接进编辑而不是新建。
   @Published private(set) var ruleEditRequest: RuleEditorRequest?
+  /// 规则命中通知的状态（内存计数基线 + 上次提醒时间持久化）。
+  private var lastRuleHitCounts: [Int: UInt64] = [:]
+  private var ruleHitCacheRevision: String?
+  private var lastRuleNotifyAt: [String: Date] = [:]
+  private var nextRuleNotifyCheck: Date = .distantPast
+  private var notificationAuthorized = false
+  private let ruleNotifyAtKey = "nodex.native.rule-notify.v1"
   /// 原生链式节点（按订阅归属）与最近一次配置编译时的不可用原因。
   @Published private(set) var proxyChainsByProfile: [String: [NativeProxyChain]] = [:]
   @Published private(set) var chainCompileIssues: [String: String] = [:]
@@ -256,9 +264,14 @@ final class CoreStore: ObservableObject {
   }
 
   private func pollLoop() async {
+    loadRuleNotifyTimestamps()
     while !Task.isCancelled {
       await refreshSnapshot()
       await refreshTodayTrafficIfNeeded()
+      if isRunning, hasNotifyRules, Date() >= nextRuleNotifyCheck {
+        nextRuleNotifyCheck = Date().addingTimeInterval(2)
+        await checkRuleNotifications()
+      }
       let active = isRunning || snapshot?.isChanging == true
       let fast = isInteractive
       // 运行中：可见 1s / 后台 3s；停止：可见 3s / 后台 10s。
@@ -1663,6 +1676,7 @@ final class CoreStore: ObservableObject {
     // 规则数量/顺序改变后旧的停用序号不再可靠，清空后由重连后的内核实际状态重新校准。
     disabledRulesByProfile.removeValue(forKey: profileId)
     persistDisabledRules()
+    requestNotificationAuthorizationIfNeeded(for: next)
     flash(message)
     if isRunning, let profile = activeProfile {
       Task { await startCore(profile: profile, switching: true, ruleHotOnly: true) }
@@ -2247,6 +2261,86 @@ final class CoreStore: ObservableObject {
 
   private func persistOfflineSelections() {
     saveSecureValue(offlineSelections, secureKey: "secure." + offlineSelectionsKey, legacyDefaultKey: offlineSelectionsKey)
+  }
+
+  var hasNotifyRules: Bool {
+    guard let id = activeProfileId else { return false }
+    return customRulesByProfile[id]?.contains { $0.notify == true } ?? false
+  }
+
+  private func loadRuleNotifyTimestamps() {
+    guard let dict = UserDefaults.standard.dictionary(forKey: ruleNotifyAtKey) as? [String: Double] else { return }
+    lastRuleNotifyAt = dict.compactMapValues { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+  }
+
+  private func persistRuleNotifyTimestamps() {
+    let dict = lastRuleNotifyAt.mapValues { $0.timeIntervalSince1970 }
+    UserDefaults.standard.set(dict, forKey: ruleNotifyAtKey)
+  }
+
+  /// 轮询内核规则命中计数：对开启了通知的自定义规则，命中数增长且超出间隔时发系统通知。
+  /// 首次采样只建立基线不触发通知；规则版本变化时重建基线。
+  func checkRuleNotifications() async {
+    guard isRunning, hasNotifyRules, !busy else { return }
+    guard let profileId = activeProfileId, let revision = snapshot?.revision, !revision.isEmpty else { return }
+    if ruleHitCacheRevision != revision {
+      ruleHitCacheRevision = revision
+      lastRuleHitCounts = [:]
+    }
+    do {
+      let raw = try await vpn.request("core.rules.get", ["profileId": profileId, "revision": revision])
+      guard let array = raw as? [Any] else { return }
+      let data = try JSONSerialization.data(withJSONObject: array)
+      let hits = try JSONDecoder().decode([NativeRuleHit].self, from: data)
+      let rules = customRulesByProfile[profileId] ?? []
+      var position = 0
+      var watched: [(rule: NativeCustomRule, index: Int)] = []
+      for rule in rules where rule.enabled && !rule.value.trimmingCharacters(in: .whitespaces).isEmpty {
+        if rule.notify == true { watched.append((rule, position)) }
+        position += 1
+      }
+      guard !watched.isEmpty else { return }
+      for entry in watched {
+        guard entry.index < hits.count, let text = hits[entry.index].hits, let count = UInt64(text) else { continue }
+        let previous = lastRuleHitCounts[entry.index] ?? count
+        lastRuleHitCounts[entry.index] = count
+        guard count > previous else { continue }
+        let now = Date()
+        if let last = lastRuleNotifyAt[entry.rule.id], now.timeIntervalSince(last) < TimeInterval(entry.rule.effectiveNotifyInterval) { continue }
+        lastRuleNotifyAt[entry.rule.id] = now
+        persistRuleNotifyTimestamps()
+        await postRuleHitNotification(for: entry.rule, newHits: Int(count - previous))
+      }
+    } catch {
+      // 命中读取失败不打扰主流程，下次轮询重试。
+    }
+  }
+
+  private func postRuleHitNotification(for rule: NativeCustomRule, newHits: Int) async {
+    guard await ensureNotificationAuthorization() else { return }
+    let content = UNMutableNotificationContent()
+    content.title = "规则命中"
+    content.body = "\(rule.value) 命中 \(rule.type) → \(rule.target)" + (newHits > 1 ? "（新增 \(newHits) 次命中）" : "")
+    content.sound = .default
+    let request = UNNotificationRequest(identifier: "rule-hit-\(rule.id)-\(Int(Date().timeIntervalSince1970))", content: content, trigger: nil)
+    try? await UNUserNotificationCenter.current().add(request)
+  }
+
+  /// 保存开启通知的规则时预请求系统通知权限，避免首次命中时才弹授权。
+  func requestNotificationAuthorizationIfNeeded(for rules: [NativeCustomRule]) {
+    guard rules.contains(where: { $0.notify == true }) else { return }
+    Task { _ = await ensureNotificationAuthorization() }
+  }
+
+  private func ensureNotificationAuthorization() async -> Bool {
+    if notificationAuthorized { return true }
+    do {
+      let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+      notificationAuthorized = granted
+      return granted
+    } catch {
+      return false
+    }
   }
 
   /// 按需解析当前配置的离线拓扑；同一配置版本只解析一次，不常驻原始 YAML。
