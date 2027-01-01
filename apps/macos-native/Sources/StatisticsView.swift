@@ -140,7 +140,7 @@ struct StatisticsContent: View {
         Text("所选区间内暂无流量记录。").font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.76))
       } else {
         trendReadout
-        if periodRows.count < 2 { trendBars } else { trendChart }
+        trendChart
         Divider().opacity(0.4)
         dailyRows
       }
@@ -159,6 +159,8 @@ struct StatisticsContent: View {
           .foregroundStyle(.primary.opacity(0.82))
           .monospacedDigit()
           .transition(.opacity)
+      } else if periodRows.count < 2 {
+        Text("仅一天数据：显示当天上传与下载").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
       } else {
         Text("悬停查看每日明细").font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.58))
       }
@@ -172,41 +174,45 @@ struct StatisticsContent: View {
     }
   }
 
-  /// 主流趋势样式：下载绿色渐变垫底、上传蓝色渐变叠加的平滑面积图，悬停带十字线与读数。
+  /// 两条独立序列：下载（绿色渐变面积 + 描边）与上传（蓝色描边），都从 0 起，图例与数据一一对应。
+  /// 只有一天数据时没有趋势可画，用带数值标注的两个点表示当天上传与下载，不再切换成另一种图型。
   private var trendChart: some View {
     let rows = periodRows
     return Chart {
       ForEach(rows, id: \.date) { row in
-        let total = (row.upload ?? 0) + (row.download ?? 0)
-        AreaMark(
-          x: .value("日期", chartDate(row.date), unit: .day),
-          y: .value("流量", total)
-        )
-        .interpolationMethod(.catmullRom)
-        .foregroundStyle(LinearGradient(colors: [Color.blue.opacity(0.30), Color.blue.opacity(0.03)], startPoint: .top, endPoint: .bottom))
-        AreaMark(
-          x: .value("日期", chartDate(row.date), unit: .day),
-          y: .value("下载", row.download ?? 0)
-        )
-        .interpolationMethod(.catmullRom)
-        .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.34), Color.green.opacity(0.04)], startPoint: .top, endPoint: .bottom))
-        LineMark(
-          x: .value("日期", chartDate(row.date), unit: .day),
-          y: .value("流量", total)
-        )
-        .interpolationMethod(.catmullRom)
-        .foregroundStyle(Color.blue.opacity(0.8))
-        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        let day = chartDate(row.date)
+        if rows.count > 1 {
+          AreaMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
+            .interpolationMethod(.catmullRom)
+            .foregroundStyle(LinearGradient(colors: [Color.green.opacity(0.32), Color.green.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+          LineMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
+            .interpolationMethod(.catmullRom)
+            .foregroundStyle(Color.green.opacity(0.9))
+            .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round))
+          LineMark(x: .value("日期", day, unit: .day), y: .value("上传", row.upload ?? 0))
+            .interpolationMethod(.catmullRom)
+            .foregroundStyle(Color.blue.opacity(0.9))
+            .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        } else {
+          PointMark(x: .value("日期", day, unit: .day), y: .value("下载", row.download ?? 0))
+            .symbolSize(80)
+            .foregroundStyle(Color.green)
+            .annotation(position: .top, spacing: 4) { trendValueLabel(nodexBytes(row.download)) }
+          PointMark(x: .value("日期", day, unit: .day), y: .value("上传", row.upload ?? 0))
+            .symbolSize(80)
+            .foregroundStyle(Color.blue)
+            .annotation(position: .bottom, spacing: 4) { trendValueLabel(nodexBytes(row.upload)) }
+        }
       }
-      if let hovered = hoveredRow(in: rows) {
+      if let hovered = hoveredRow(in: rows), rows.count > 1 {
         RuleMark(x: .value("日期", chartDate(hovered.date), unit: .day))
           .foregroundStyle(Color.primary.opacity(0.14))
-        PointMark(
-          x: .value("日期", chartDate(hovered.date), unit: .day),
-          y: .value("流量", (hovered.upload ?? 0) + (hovered.download ?? 0))
-        )
-        .symbolSize(36)
-        .foregroundStyle(Color.blue)
+        PointMark(x: .value("日期", chartDate(hovered.date), unit: .day), y: .value("下载", hovered.download ?? 0))
+          .symbolSize(40)
+          .foregroundStyle(Color.green)
+        PointMark(x: .value("日期", chartDate(hovered.date), unit: .day), y: .value("上传", hovered.upload ?? 0))
+          .symbolSize(40)
+          .foregroundStyle(Color.blue)
       }
     }
     .chartXAxis {
@@ -250,6 +256,13 @@ struct StatisticsContent: View {
     .animation(.easeOut(duration: 0.12), value: model.hoveredDay)
   }
 
+  private func trendValueLabel(_ text: String) -> some View {
+    Text(text)
+      .font(.system(size: 10.5, weight: .medium))
+      .foregroundStyle(.primary.opacity(0.82))
+      .monospacedDigit()
+  }
+
   private func hoveredRow(in rows: [NativeTrafficDay]) -> NativeTrafficDay? {
     guard let day = model.hoveredDay else { return nil }
     return rows.min { abs(chartDate($0.date).timeIntervalSince(day)) < abs(chartDate($1.date).timeIntervalSince(day)) }
@@ -261,37 +274,6 @@ struct StatisticsContent: View {
     formatter.timeZone = TimeZone(identifier: "UTC")
     formatter.dateFormat = "yyyy-MM-dd"
     return (formatter.date(from: key) ?? Date()).addingTimeInterval(12 * 3600)
-  }
-
-  private var trendBars: some View {
-    let maxTotal = max(Int64(1), periodRows.map { ($0.upload ?? 0) + ($0.download ?? 0) }.max() ?? 1)
-    return HStack(alignment: .bottom, spacing: 6) {
-      ForEach(periodRows, id: \.date) { row in
-        let upload = row.upload ?? 0
-        let download = row.download ?? 0
-        let total = upload + download
-        VStack(spacing: 5) {
-          Spacer(minLength: 0)
-          VStack(spacing: 1) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-              .fill(Color.blue.opacity(0.85))
-              .frame(height: total > 0 ? max(1, CGFloat(upload) / CGFloat(maxTotal) * 104) : 1)
-              .opacity(upload > 0 ? 1 : 0)
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-              .fill(Color.green.opacity(0.85))
-              .frame(height: total > 0 ? max(1, CGFloat(download) / CGFloat(maxTotal) * 104) : 1)
-              .opacity(download > 0 ? 1 : 0)
-          }
-          .frame(maxWidth: .infinity)
-          Text(shortDate(row.date)).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.primary.opacity(0.68)).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.date) 上传 \(nodexBytes(upload)) 下载 \(nodexBytes(download))")
-      }
-    }
-    .frame(height: 136)
-    .padding(.top, 4)
   }
 
   private var dailyRows: some View {
