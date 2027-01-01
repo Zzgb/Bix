@@ -12,6 +12,8 @@ struct NativeCustomRule: Codable, Identifiable, Equatable {
   var notify: Bool? = nil
   /// 通知最小间隔（秒），nil 视为 60。
   var notifyInterval: Int? = nil
+  /// 自定义通知正文；nil/留空使用默认文案。
+  var notifyText: String? = nil
 
   var effectiveNotifyInterval: Int { max(5, notifyInterval ?? 60) }
 

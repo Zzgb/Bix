@@ -59,7 +59,10 @@ final class CoreStore: ObservableObject {
   @Published private(set) var ruleEditRequest: RuleEditorRequest?
   /// 规则命中通知的状态（内存计数基线 + 上次提醒时间持久化）。
   private var lastRuleHitCounts: [Int: UInt64] = [:]
-  private var ruleHitCacheRevision: String?
+  /// 命中基线键：运行版本 + 规则代数。规则增删改会重建内核规则实例（计数器归零、序号可能偏移），
+  /// 基线必须随之失效，否则通知会被旧计数压制。
+  private var ruleHitBaselineKey: String?
+  private var customRulesGeneration = 0
   private var lastRuleNotifyAt: [String: Date] = [:]
   private var nextRuleNotifyCheck: Date = .distantPast
   private var notificationAuthorized = false
@@ -1674,6 +1677,8 @@ final class CoreStore: ObservableObject {
   private func commitCustomRules(_ next: [NativeCustomRule], message: String) {
     guard let profileId = activeProfileId else { return }
     customRulesByProfile[profileId] = next
+    // 规则集变化会触发内核重建规则实例（计数器归零、序号偏移），命中基线随之失效。
+    customRulesGeneration += 1
     persistCustomRules()
     // 规则数量/顺序改变后旧的停用序号不再可靠，清空后由重连后的内核实际状态重新校准。
     disabledRulesByProfile.removeValue(forKey: profileId)
@@ -2292,8 +2297,9 @@ final class CoreStore: ObservableObject {
   func checkRuleNotifications() async {
     guard isRunning, hasNotifyRules, !busy else { return }
     guard let profileId = activeProfileId, let revision = snapshot?.revision, !revision.isEmpty else { return }
-    if ruleHitCacheRevision != revision {
-      ruleHitCacheRevision = revision
+    let baselineKey = "\(customRulesGeneration)|\(revision)"
+    if ruleHitBaselineKey != baselineKey {
+      ruleHitBaselineKey = baselineKey
       lastRuleHitCounts = [:]
     }
     do {
@@ -2329,7 +2335,10 @@ final class CoreStore: ObservableObject {
     guard await ensureNotificationAuthorization() else { return }
     let content = UNMutableNotificationContent()
     content.title = "规则命中"
-    content.body = "\(rule.value) 命中 \(rule.type) → \(rule.target)" + (newHits > 1 ? "（新增 \(newHits) 次命中）" : "")
+    let custom = rule.notifyText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    content.body = custom.isEmpty
+      ? "\(rule.value) 命中 \(rule.type) → \(rule.target)" + (newHits > 1 ? "（新增 \(newHits) 次命中）" : "")
+      : custom
     content.sound = .default
     let request = UNNotificationRequest(identifier: "rule-hit-\(rule.id)-\(Int(Date().timeIntervalSince1970))", content: content, trigger: nil)
     try? await UNUserNotificationCenter.current().add(request)

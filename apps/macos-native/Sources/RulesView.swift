@@ -523,6 +523,7 @@ private final class RuleEditorModel: ObservableObject {
   @Published var noResolve: Bool
   @Published var notifyOnHit: Bool
   @Published var notifyIntervalText: String
+  @Published var notifyText: String
   @Published var builtinSetId: String
 
   init(request: RuleEditorRequest) {
@@ -533,6 +534,7 @@ private final class RuleEditorModel: ObservableObject {
     noResolve = request.rule.noResolve == true
     notifyOnHit = request.rule.notify == true
     notifyIntervalText = String(request.rule.effectiveNotifyInterval)
+    notifyText = request.rule.notifyText ?? ""
     builtinSetId = BuiltInRuleSets.all.first?.id ?? ""
   }
 }
@@ -629,6 +631,13 @@ private struct RuleEditorView: View {
             Text("秒 · 最低 1 秒，命中轮询频率与此间隔一致；间隔内多次命中只提醒一次")
               .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
           }
+          VStack(alignment: .leading, spacing: 3) {
+            TextField("通知内容（可选）", text: $model.notifyText)
+              .textFieldStyle(.roundedBorder)
+              .font(.system(size: 12))
+            Text("留空使用默认文案“命中 规则 → 目标”，多条规则可各自定制")
+              .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.62))
+          }
         }
         if supportsNoResolve {
           Toggle("仅匹配已知 IP（no-resolve，不触发 DNS 解析）", isOn: $model.noResolve).toggleStyle(.checkbox).font(.system(size: 12.5)).foregroundStyle(.primary)
@@ -676,6 +685,8 @@ private struct RuleEditorView: View {
     rule.noResolve = supportsNoResolve && model.noResolve ? true : nil
     rule.notify = model.notifyOnHit ? true : nil
     rule.notifyInterval = model.notifyOnHit ? max(1, Int(model.notifyIntervalText.trimmingCharacters(in: .whitespaces)) ?? request.rule.effectiveNotifyInterval) : nil
+    let notifyText = model.notifyText.trimmingCharacters(in: .whitespacesAndNewlines)
+    rule.notifyText = model.notifyOnHit && !notifyText.isEmpty ? notifyText : nil
     return [rule]
   }
 
