@@ -1,6 +1,8 @@
 package coreadapter
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -111,17 +113,48 @@ func (e *Engine) appendLog(level, message string) {
 	e.appendLogBatch([]LogRecord{redactedLogRecord(level, message)})
 }
 
+// 写入等级的比较序：与内核等级一致，兼容磁盘与历史数据里的 warn 写法，
+// 未知等级按信息级处理。不能直接查等级映射表，未知写法会落到零值（debug）而被误过滤。
+func logLevelRank(level string) int32 {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return int32(log.DEBUG)
+	case "info":
+		return int32(log.INFO)
+	case "warn", "warning":
+		return int32(log.WARNING)
+	case "error":
+		return int32(log.ERROR)
+	case "silent":
+		return int32(log.SILENT)
+	default:
+		return int32(log.INFO)
+	}
+}
+
 // 磁盘与内存使用相同的写入顺序。等待文件写入时释放 logMu，避免阻塞内存分页读取。
+// 写入开关关闭时丢弃全部记录；低于最低写入等级的记录不进入内存和磁盘；
+// 内存只保留全局最近 retention 条，超出时淘汰时间最前的记录。
 func (e *Engine) appendLogBatch(records []LogRecord) {
+	if !e.logWriteEnabled.Load() {
+		return
+	}
 	e.logWriteMu.Lock()
 	defer e.logWriteMu.Unlock()
 	e.logMu.Lock()
+	minimum := e.logWriteMinimum.Load()
+	written := records[:0]
 	for i := range records {
+		if logLevelRank(records[i].Level) < minimum {
+			continue
+		}
 		records[i].Time = time.Now().UTC().Format(time.RFC3339Nano)
 		records[i] = e.logs.add(records[i])
+		written = append(written, records[i])
 	}
+	e.logs.trim(int(e.logRetention.Load()))
 	e.logMu.Unlock()
-	err := e.writeLogRecordsLocked(records)
+	err := e.writeLogRecordsLocked(written)
 	e.logMu.Lock()
 	defer e.logMu.Unlock()
 	if err != nil {
@@ -161,4 +194,89 @@ func (e *Engine) clearLogs() (any, error) {
 	e.logs.clear()
 	e.logMu.Unlock()
 	return map[string]any{"cleared": true, "removed": removed}, nil
+}
+
+// logs.configure：热修改运行日志写入开关、最低写入等级与保留条数，并持久化到核心设置。
+// 只修改这三项，不触发配置校验或重连。
+func (e *Engine) configureLoggingLocked(payload string) (any, error) {
+	var request struct {
+		Enabled   *bool   `json:"enabled"`
+		Level     *string `json:"level"`
+		Retention *int    `json:"retention"`
+	}
+	if err := decodePayload(payload, &request); err != nil {
+		return nil, err
+	}
+	if request.Level != nil {
+		if _, ok := mihomoLogLevel(*request.Level); !ok {
+			return nil, failure("INVALID_SETTINGS", "不支持的日志写入等级", false)
+		}
+	}
+	if request.Retention != nil && (*request.Retention < minLogRetention || *request.Retention > maxLogRetention) {
+		return nil, failure("INVALID_SETTINGS", fmt.Sprintf("日志保留条数必须在 %d～%d 条之间", minLogRetention, maxLogRetention), false)
+	}
+	candidate := e.settings
+	previousRetention := candidate.LogRetention
+	if request.Enabled != nil {
+		candidate.LogWrite = *request.Enabled
+	}
+	if request.Level != nil {
+		candidate.LogWriteLevel = strings.ToLower(strings.TrimSpace(*request.Level))
+	}
+	if request.Retention != nil {
+		candidate.LogRetention = *request.Retention
+	}
+	// 空载荷只是回读当前值，值未变化时不重写设置文件。
+	changed := candidate.LogWrite != e.settings.LogWrite ||
+		candidate.LogWriteLevel != e.settings.LogWriteLevel ||
+		candidate.LogRetention != e.settings.LogRetention
+	if changed {
+		data, err := json.Marshal(candidate)
+		if err != nil {
+			return nil, failure("INVALID_SETTINGS", "无法编码日志设置", false)
+		}
+		if err := writeSettings(e.dataDir, data); err != nil {
+			return nil, err
+		}
+		e.settings = candidate
+		e.applyLogSettings(candidate)
+	}
+	if candidate.LogRetention != previousRetention {
+		e.logMu.Lock()
+		e.logs.trim(candidate.LogRetention)
+		e.logMu.Unlock()
+	}
+	return map[string]any{
+		"enabled":   candidate.LogWrite,
+		"level":     candidate.LogWriteLevel,
+		"retention": candidate.LogRetention,
+	}, nil
+}
+
+// logs.append：应用层事件写入运行日志（通知、订阅同步结果等），与内核日志共用脱敏和保留策略。
+// 写入开关关闭时静默不记录，调用方可据此在界面上反馈。
+func (e *Engine) appendAppLog(payload string) (any, error) {
+	var request struct {
+		Level   string `json:"level"`
+		Message string `json:"message"`
+	}
+	if err := decodePayload(payload, &request); err != nil {
+		return nil, err
+	}
+	message := strings.TrimSpace(request.Message)
+	if message == "" {
+		return nil, failure("INVALID_REQUEST", "缺少日志内容", false)
+	}
+	level := strings.ToLower(strings.TrimSpace(request.Level))
+	if level == "" {
+		level = "info"
+	}
+	if _, ok := mihomoLogLevel(level); !ok {
+		return nil, failure("INVALID_REQUEST", "不支持的日志等级", false)
+	}
+	if !e.logWriteEnabled.Load() {
+		return map[string]any{"written": false}, nil
+	}
+	e.appendLog(level, message)
+	return map[string]any{"written": true}, nil
 }

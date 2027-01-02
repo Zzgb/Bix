@@ -18,36 +18,118 @@ private enum LogsSortOrder: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class LogsViewModel: ObservableObject {
-  @Published var filter: String = "all"
-  @Published var sortOrder: LogsSortOrder = .newest
+  @Published var filter: String = "all" { didSet { page = 0; rebuildVisible() } }
+  @Published var sortOrder: LogsSortOrder = .newest { didSet { page = 0; rebuildVisible() } }
   @Published var page: Int = 0
   @Published private(set) var logs: [NativeLogRecord] = []
+  /// 已按级别过滤并按 id 排好序的可见行：只在日志、筛选或排序变化时重算，视图直接读取。
+  @Published private(set) var visible: [NativeLogRecord] = []
   @Published private(set) var logsError: String?
   @Published private(set) var isInteractive = false
+  private var maxID: UInt64 = 0
   private let store: CoreStore
   private var cancellables = Set<AnyCancellable>()
 
   init(store: CoreStore) {
     self.store = store
-    // 只订阅日志页用到的数据：主轮询每秒更新速率/快照时不再重算整个日志与统计页面。
-    store.$logs
-      .receive(on: DispatchQueue.main)
-      .sink { [weak self] value in self?.logs = value }
-      .store(in: &cancellables)
-    store.$logsError
-      .receive(on: DispatchQueue.main)
-      .sink { [weak self] value in self?.logsError = value }
-      .store(in: &cancellables)
+    // 日志不再走 store.$logs 快照（全量替换导致整页重绘），此处只订阅交互态。
     Publishers.CombineLatest(store.$isMainWindowVisible, store.$isMenuPanelOpen)
       .map { $0 || $1 }
       .removeDuplicates()
       .receive(on: DispatchQueue.main)
       .sink { [weak self] value in self?.isInteractive = value }
       .store(in: &cancellables)
+    // 设置页清空运行日志后，内核 id 继续递增，增量游标察觉不到，必须由广播丢弃缓存。
+    NotificationCenter.default.publisher(for: .nodexLogsCleared)
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] _ in self?.clearCache() }
+      .store(in: &cancellables)
+  }
+
+  /// 离开日志页时清空缓存：下次进入重新探测内核尾部即可，不常驻内存。
+  func clearCache() {
+    logs = []
+    visible = []
+    maxID = 0
+    logsError = nil
+  }
+
+  /// 增量拉取：只取 after 之后的新行追加进缓存，避免每轮全量重取与重解码。
+  func refreshLogs() async {
+    do {
+      var payload: [String: Any] = ["pageSize": 128, "after": maxID]
+      if maxID == 0 {
+        let probe = try await fetchPage(["pageSize": 1])
+        let through = probe.through ?? 0
+        guard through > 0 else { clearCache(); return }
+        // 首次进入取最近尾部（最多 128 条），后续轮询靠游标只拿新增。
+        payload = ["pageSize": 128, "after": through > 128 ? through - 128 : 0]
+      }
+      for _ in 0..<8 {
+        let page = try await fetchPage(payload)
+        let through = page.through ?? 0
+        let rows = page.rows ?? []
+        if maxID > 0, through < maxID {
+          // 清空或内核重启后 id 重新计数，旧缓存整体失效，按本页结果重建。
+          replaceCache(with: rows)
+          logsError = nil
+          return
+        }
+        appendNew(rows)
+        guard page.more == true, let last = logs.last?.id, last > 0 else { break }
+        payload = ["pageSize": 128, "after": last]
+      }
+      logsError = nil
+    } catch {
+      logsError = error.localizedDescription
+    }
+  }
+
+  private func fetchPage(_ payload: [String: Any]) async throws -> NativeLogPage {
+    let raw = try await NodexVPNController.shared.request("logs.get", payload)
+    guard let dict = raw as? [String: Any] else { return NativeLogPage() }
+    let data = try JSONSerialization.data(withJSONObject: dict)
+    return try JSONDecoder().decode(NativeLogPage.self, from: data)
+  }
+
+  private func appendNew(_ rows: [NativeLogRecord]) {
+    let fresh = rows.filter { ($0.id ?? 0) > maxID }.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+    guard !fresh.isEmpty else { return }
+    logs.append(contentsOf: fresh)
+    if let last = fresh.last?.id { maxID = max(maxID, last) }
+    // 缓存只服务于本页展示，超出上限丢弃最旧，避免长时间运行内存无限增长。
+    if logs.count > 512 { logs.removeFirst(logs.count - 512) }
+    rebuildVisible()
+  }
+
+  private func replaceCache(with rows: [NativeLogRecord]) {
+    logs = rows.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+    maxID = logs.last?.id ?? 0
+    rebuildVisible()
+  }
+
+  /// 级别过滤与排序只在这里做一次：id 即写入顺序，无需解析时间戳。
+  private func rebuildVisible() {
+    let matched = logs.filter { record in
+      let level = (record.level ?? "info").lowercased()
+      switch filter {
+      case "error": return level == "error"
+      case "warning": return level == "warning" || level == "warn"
+      case "info": return level == "info" || level == "debug"
+      default: return true
+      }
+    }
+    let ordered = matched.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
+    visible = sortOrder == .newest ? Array(ordered.reversed()) : ordered
   }
 }
 
-/// 运行日志区块（嵌入「日志与统计」页）：实时读取内核日志，支持级别过滤与清空。
+private extension NativeLogRecord {
+  /// 内核每条日志的自增 id，直接作为 SwiftUI 稳定标识，避免 offset 引发整页重绘。
+  var stableID: String { String(id ?? 0) }
+}
+
+/// 运行日志区块（嵌入「日志与统计」页）：实时读取内核日志，支持级别过滤、写入设置与清空。
 struct LogsContent: View {
   private let store: CoreStore
   @StateObject private var model: LogsViewModel
@@ -58,95 +140,36 @@ struct LogsContent: View {
     _model = StateObject(wrappedValue: LogsViewModel(store: store))
   }
 
-  private var filtered: [NativeLogRecord] {
-    let matched = model.logs.filter { record in
-      let level = (record.level ?? "info").lowercased()
-      switch model.filter {
-      case "error": return level == "error"
-      case "warning": return level == "warning" || level == "warn"
-      case "info": return level == "info" || level == "debug"
-      default: return true
-      }
-    }
-    return matched.enumerated().sorted { lhs, rhs in
-      let order = Self.compareLogTime(lhs.element, rhs.element)
-      if order != 0 {
-        return model.sortOrder == .newest ? order > 0 : order < 0
-      }
-      // 时间相同（或都无法解析）时按日志序号排，再相同则保持内核返回的先后顺序。
-      let leftID = lhs.element.id ?? 0
-      let rightID = rhs.element.id ?? 0
-      if leftID != rightID {
-        return model.sortOrder == .newest ? leftID > rightID : leftID < rightID
-      }
-      return lhs.offset < rhs.offset
-    }.map(\.element)
-  }
-
-  /// 比较两条日志的时间：优先解析 RFC3339 时间戳，解析失败时退回字符串比较。
-  private static func compareLogTime(_ lhs: NativeLogRecord, _ rhs: NativeLogRecord) -> Int {
-    let leftDate = Self.parseLogDate(lhs.time)
-    let rightDate = Self.parseLogDate(rhs.time)
-    if let leftDate, let rightDate {
-      if leftDate == rightDate { return 0 }
-      return leftDate < rightDate ? -1 : 1
-    }
-    let leftText = lhs.time ?? ""
-    let rightText = rhs.time ?? ""
-    if leftText == rightText { return 0 }
-    return leftText < rightText ? -1 : 1
-  }
-
-  private static let isoWithFraction: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }()
-
-  private static let isoWithoutFraction: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
-  }()
-
-  private static func parseLogDate(_ value: String?) -> Date? {
-    guard let value, !value.isEmpty else { return nil }
-    if let date = Self.isoWithFraction.date(from: value) { return date }
-    return Self.isoWithoutFraction.date(from: value)
-  }
-
-  private var pageCount: Int { max(1, Int(ceil(Double(filtered.count) / Double(pageSize)))) }
+  private var pageCount: Int { max(1, Int(ceil(Double(model.visible.count) / Double(pageSize)))) }
   private var safePage: Int { min(max(model.page, 0), pageCount - 1) }
   private var pagedLogs: [NativeLogRecord] {
     let start = safePage * pageSize
-    return Array(filtered.dropFirst(start).prefix(pageSize))
+    return Array(model.visible.dropFirst(start).prefix(pageSize))
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       notices
       toolbar
-      if filtered.isEmpty {
+      if model.visible.isEmpty {
         NodexNotice(symbol: "doc.text", text: model.logs.isEmpty ? "暂无日志。" : "当前筛选条件下没有日志。", tint: .secondary)
       } else {
         logList
       }
     }
-    .onDisappear { store.clearLogsCache() }
-    .onChange(of: model.filter) { _, _ in model.page = 0 }
-    .onChange(of: model.sortOrder) { _, _ in model.page = 0 }
-    .onChange(of: filtered.count) { _, _ in if model.page >= pageCount { model.page = max(0, pageCount - 1) } }
+    .onDisappear { model.clearCache() }
+    .onChange(of: model.visible.count) { _, _ in if model.page >= pageCount { model.page = max(0, pageCount - 1) } }
     .task(id: model.isInteractive) {
       guard model.isInteractive else { return }
       while !Task.isCancelled, model.isInteractive {
-        await store.refreshLogs()
+        await model.refreshLogs()
         do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { break }
       }
     }
   }
 
   @ViewBuilder private var notices: some View {
-    if let error = store.logsError {
+    if let error = model.logsError {
       NodexNotice(symbol: "exclamationmark.triangle.fill", text: "读取日志失败：\(error)", tint: .orange)
     }
   }
@@ -169,10 +192,10 @@ struct LogsContent: View {
       }
       .pickerStyle(.menu)
       .fixedSize()
-      Text("共 \(filtered.count) 条可见 · 每页 \(pageSize) 条 · 每 2 秒自动刷新")
+      Text("共 \(model.visible.count) 条可见 · 每页 \(pageSize) 条 · 每 2 秒自动刷新")
         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.74))
       Spacer()
-      Button("刷新") { Task { await store.refreshLogs() } }.buttonStyle(.bordered).controlSize(.small)
+      Button("刷新") { Task { await model.refreshLogs() } }.buttonStyle(.bordered).controlSize(.small)
       Button("查看本地文件") { store.openCoreLogFile() }.buttonStyle(.bordered).controlSize(.small)
     }
   }
@@ -188,16 +211,16 @@ struct LogsContent: View {
       .padding(.horizontal, 14).padding(.vertical, 8)
       .background(NodexTheme.subtleFill)
       Divider().opacity(0.5)
-      ForEach(Array(pagedLogs.enumerated()), id: \.offset) { _, record in
+      ForEach(pagedLogs, id: \.stableID) { record in
         LogRow(record: record)
-        if record.id != pagedLogs.last?.id { Divider().opacity(0.4).padding(.horizontal, 14) }
+        if record.stableID != pagedLogs.last?.stableID { Divider().opacity(0.4).padding(.horizontal, 14) }
       }
       if pageCount > 1 {
         Divider().opacity(0.5)
         HStack(spacing: 10) {
           let start = safePage * pageSize + 1
-          let end = min(filtered.count, start + pageSize - 1)
-          Text("第 \(start)–\(end) 条，共 \(filtered.count) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).monospacedDigit()
+          let end = min(model.visible.count, start + pageSize - 1)
+          Text("第 \(start)–\(end) 条，共 \(model.visible.count) 条").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.primary.opacity(0.76)).monospacedDigit()
           Spacer()
           Button("上一页") { model.page = max(0, safePage - 1) }
             .buttonStyle(.bordered).controlSize(.small).disabled(safePage <= 0)
@@ -352,4 +375,3 @@ private struct LogRow: View {
     nodexLogTimestamp(value)
   }
 }
-

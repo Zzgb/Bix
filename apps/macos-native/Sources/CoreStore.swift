@@ -15,6 +15,101 @@ enum CoreConnectionLight {
   case busy
 }
 
+/// 系统通知项分类：通知设置页按分类分页展示。
+enum NoticeCategory: String, CaseIterable, Identifiable {
+  case subscription
+  case connection
+  case profiles
+  case rules
+  case latency
+  case maintenance
+  case account
+  case misc
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .subscription: return "订阅同步"
+    case .connection: return "连接与开关"
+    case .profiles: return "配置管理"
+    case .rules: return "规则"
+    case .latency: return "节点测速"
+    case .maintenance: return "数据维护"
+    case .account: return "账号与钥匙串"
+    case .misc: return "其他"
+    }
+  }
+}
+
+/// 单个可配置的系统通知项：默认开启；关闭后不再发系统通知，事件仍写入运行日志。
+struct NoticeItem: Identifiable, Hashable {
+  let id: String
+  let category: NoticeCategory
+  let title: String
+
+  /// 全部通知项：与代码中 notify(_:) 调用点一一对应，设置页按分类分页展示。
+  static let all: [NoticeItem] = [
+    .autoUpdateFailed, .refreshBlocked,
+    .startFailed, .stopFailed, .modeSwitchFailed, .directModeBlocked, .nodeSwitchFailed,
+    .networkSwitchPending, .networkSwitchFailed, .connectedWithWarnings, .networkPreferenceSaveFailed,
+    .importFailed, .importBlocked, .deleteFailed, .copyLinkBlocked,
+    .rulesBlocked, .rulesToggleFailed, .rulesImportNoChange,
+    .latencySummaryFailures, .latencyBlocked,
+    .maintenanceClearFailed, .maintenanceFileMissing,
+    .keychainSaveFailed, .accountFileError, .accountImportCollision,
+    .miscBlocked, .closeConnectionFailed, .startupToggleFailed,
+  ]
+
+  static func items(in category: NoticeCategory) -> [NoticeItem] {
+    all.filter { $0.category == category }
+  }
+
+  // MARK: 订阅同步
+  static let autoUpdateFailed = NoticeItem(id: "autoUpdateFailed", category: .subscription, title: "订阅自动更新失败")
+  static let refreshBlocked = NoticeItem(id: "refreshBlocked", category: .subscription, title: "刷新/更新被拦截提示")
+
+  // MARK: 连接与开关
+  static let startFailed = NoticeItem(id: "startFailed", category: .connection, title: "启动失败")
+  static let stopFailed = NoticeItem(id: "stopFailed", category: .connection, title: "停止失败")
+  static let modeSwitchFailed = NoticeItem(id: "modeSwitchFailed", category: .connection, title: "切换出站模式失败")
+  static let directModeBlocked = NoticeItem(id: "directModeBlocked", category: .connection, title: "直连模式提示")
+  static let nodeSwitchFailed = NoticeItem(id: "nodeSwitchFailed", category: .connection, title: "切换节点失败")
+  static let networkSwitchPending = NoticeItem(id: "networkSwitchPending", category: .connection, title: "系统代理/TUN 未确认生效")
+  static let networkSwitchFailed = NoticeItem(id: "networkSwitchFailed", category: .connection, title: "系统代理/TUN 开关失败")
+  static let connectedWithWarnings = NoticeItem(id: "connectedWithWarnings", category: .connection, title: "连接附带的警告")
+  static let networkPreferenceSaveFailed = NoticeItem(id: "networkPreferenceSaveFailed", category: .connection, title: "保存网络开关偏好失败")
+
+  // MARK: 配置管理
+  static let importFailed = NoticeItem(id: "importFailed", category: .profiles, title: "导入本地配置失败")
+  static let importBlocked = NoticeItem(id: "importBlocked", category: .profiles, title: "导入/删除被拦截提示")
+  static let deleteFailed = NoticeItem(id: "deleteFailed", category: .profiles, title: "删除配置失败")
+  static let copyLinkBlocked = NoticeItem(id: "copyLinkBlocked", category: .profiles, title: "无链接可复制提示")
+
+  // MARK: 规则
+  static let rulesBlocked = NoticeItem(id: "rulesBlocked", category: .rules, title: "规则操作被拦截提示")
+  static let rulesToggleFailed = NoticeItem(id: "rulesToggleFailed", category: .rules, title: "启停规则失败")
+  static let rulesImportNoChange = NoticeItem(id: "rulesImportNoChange", category: .rules, title: "导入规则无新增")
+
+  // MARK: 节点测速
+  static let latencySummaryFailures = NoticeItem(id: "latencySummaryFailures", category: .latency, title: "节点测速存在失败")
+  static let latencyBlocked = NoticeItem(id: "latencyBlocked", category: .latency, title: "测速前置提示")
+
+  // MARK: 数据维护
+  static let maintenanceClearFailed = NoticeItem(id: "maintenanceClearFailed", category: .maintenance, title: "清空日志/统计失败")
+  static let maintenanceFileMissing = NoticeItem(id: "maintenanceFileMissing", category: .maintenance, title: "日志文件不可用提示")
+
+  // MARK: 账号与钥匙串
+  static let keychainSaveFailed = NoticeItem(id: "keychainSaveFailed", category: .account, title: "保存钥匙串凭据失败")
+  static let accountFileError = NoticeItem(id: "accountFileError", category: .account, title: "配置文件读取失败")
+  static let accountImportCollision = NoticeItem(id: "accountImportCollision", category: .account, title: "导入撞链接提示")
+
+  // MARK: 其他
+  static let miscBlocked = NoticeItem(id: "miscBlocked", category: .misc, title: "操作前置提示")
+  static let closeConnectionFailed = NoticeItem(id: "closeConnectionFailed", category: .misc, title: "关闭连接失败")
+  static let startupToggleFailed = NoticeItem(id: "startupToggleFailed", category: .misc, title: "设置自启动失败")
+}
+
 /// 单条订阅最近一次在线同步失败的原因与发生时间；同步成功后记录被清除。
 struct ProfileSyncFailure: Codable, Equatable {
   var message: String
@@ -75,8 +170,6 @@ final class CoreStore: ObservableObject {
   @Published private(set) var focusedConnectionToken = 0
   /// 系统通知授权状态（供设置页显示与重新授权入口）：authorized / provisional / denied / notDetermined / unknown。
   @Published private(set) var notificationPermissionStatus = "unknown"
-  @Published private(set) var logs: [NativeLogRecord] = []
-  @Published private(set) var logsError: String?
   @Published private(set) var statistics: NativeTrafficResult?
   @Published private(set) var statisticsError: String?
   /// 当前订阅配置中的规则列表与运行中命中/停用状态（规则页使用）。
@@ -186,6 +279,9 @@ final class CoreStore: ObservableObject {
   private var autoUpdateLastByProfile: [String: Double] = [:]
   private var trafficFetchedAt: Date?
   private var trafficProfileId: String?
+  /// 每个通知项的开关（id → 是否发系统通知），默认开启；关闭后事件仍写入运行日志。
+  @Published private(set) var noticeSettings: [String: Bool] = [:]
+  private let noticeSettingsKey = "nodex.native.notice-settings.v1"
 
   private init() {
     shouldResumeAfterRelaunch = UserDefaults.standard.bool(forKey: resumeOnLaunchKey)
@@ -225,6 +321,7 @@ final class CoreStore: ObservableObject {
     if let decoded = loadSecureValue([String: [String: NativeNodeLatency]].self, secureKey: "secure." + nodeLatencyCacheKey, legacyDefaultKey: nodeLatencyCacheKey) {
       nodeLatenciesByProfile = decoded
     }
+    noticeSettings = (UserDefaults.standard.dictionary(forKey: noticeSettingsKey) as? [String: Bool]) ?? [:]
     refreshStartup()
   }
 
@@ -285,7 +382,7 @@ final class CoreStore: ObservableObject {
 
   private func runMemoryGuard(footprint: UInt64) async {
     guard memoryGuardEnabled else { return }
-    let hadCaches = !connections.isEmpty || !logs.isEmpty || statistics != nil || !liveRuleHits.isEmpty
+    let hadCaches = !connections.isEmpty || statistics != nil || !liveRuleHits.isEmpty
     clearTransientCaches()
     if footprint < memoryHardLimitBytes {
       if hadCaches { memoryGuardLastAction = "内存占用偏高，已清理明细缓存" }
@@ -314,7 +411,8 @@ final class CoreStore: ObservableObject {
       await refreshSnapshot()
       let message = "内存占用偏高（\(nodexBytes(Int64(footprint)))），已自动断开 \(closed) 条较早的连接"
       memoryGuardLastAction = message
-      flash(message)
+      // 动作结果在设置页内联显示，只记日志不弹通知。
+      logEvent(message, level: "warning")
     }
   }
 
@@ -356,8 +454,6 @@ final class CoreStore: ObservableObject {
   func clearTransientCaches() {
     if !connections.isEmpty { connections = [] }
     if connectionsError != nil { connectionsError = nil }
-    if !logs.isEmpty { logs = [] }
-    if logsError != nil { logsError = nil }
     if statistics != nil { statistics = nil }
     if statisticsError != nil { statisticsError = nil }
     if !liveRuleHits.isEmpty { liveRuleHits = [] }
@@ -371,7 +467,6 @@ final class CoreStore: ObservableObject {
     if connectionsMatchedCount != 0 { connectionsMatchedCount = 0 }
     if connectionsPage != 0 { connectionsPage = 0 }
   }
-  func clearLogsCache() { if !logs.isEmpty { logs = [] }; if logsError != nil { logsError = nil } }
   func clearStatisticsCache() { if statistics != nil { statistics = nil }; if statisticsError != nil { statisticsError = nil } }
 
   func setMenuPanelOpen(_ open: Bool) {
@@ -463,7 +558,7 @@ final class CoreStore: ObservableObject {
     do {
       try store.write(desktopNetworkKey, value: ["version": 1, "systemProxy": systemProxyPreference, "tun": tunPreference])
     } catch {
-      flash("保存网络开关偏好失败：\(describe(error))")
+      notify(.networkPreferenceSaveFailed, "保存网络开关偏好失败：\(describe(error))")
     }
   }
 
@@ -716,11 +811,11 @@ final class CoreStore: ObservableObject {
   @discardableResult
   private func startCore(profile: NativeStoredProfile?, switching: Bool, ruleHotOnly: Bool = false) async -> Bool {
     guard let profile else {
-      flash("请先在主窗口中导入或选择配置")
+      notify(.miscBlocked, "请先在主窗口中导入或选择配置")
       return false
     }
     guard !busy else {
-      flash("正在处理其他操作，请稍后重试连接")
+      notify(.miscBlocked, "正在处理其他操作，请稍后重试连接")
       return false
     }
     busy = true
@@ -790,7 +885,7 @@ final class CoreStore: ObservableObject {
       }
       return isRunning && snapshot?.profileId == profile.id
     } catch {
-      flash("启动失败：\(describe(error))")
+      notify(.startFailed, "启动失败：\(describe(error))")
       await refreshSnapshot()
       return false
     }
@@ -805,7 +900,7 @@ final class CoreStore: ObservableObject {
       await refreshSnapshot()
       clearTransientCaches()
     } catch {
-      flash("停止失败：\(describe(error))")
+      notify(.stopFailed, "停止失败：\(describe(error))")
     }
   }
 
@@ -822,7 +917,7 @@ final class CoreStore: ObservableObject {
         _ = try await vpn.request("core.mode", payload)
         await refreshSnapshot()
       } catch {
-        flash("切换出站模式失败：\(describe(error))")
+        notify(.modeSwitchFailed, "切换出站模式失败：\(describe(error))")
         await refreshSnapshot()
       }
     }
@@ -830,7 +925,7 @@ final class CoreStore: ObservableObject {
 
   func selectNode(group: String, node: String) {
     guard mode != "direct" else {
-      flash("当前为直连模式，不使用策略组；请先切换到规则或全局模式")
+      notify(.directModeBlocked, "当前为直连模式，不使用策略组；请先切换到规则或全局模式")
       return
     }
     guard !busy else { return }
@@ -847,9 +942,9 @@ final class CoreStore: ObservableObject {
         if let profileId = snapshot?.profileId ?? activeProfileId {
           rememberLiveSelection(profileId: profileId, group: group, node: node)
         }
-        flash("已切换到 \(node)")
+        logEvent("已切换到 \(node)")
       } catch {
-        flash("切换节点失败：\(describe(error))")
+        notify(.nodeSwitchFailed, "切换节点失败：\(describe(error))")
         await refreshSnapshot()
       }
     }
@@ -857,7 +952,7 @@ final class CoreStore: ObservableObject {
 
   /// 在三级菜单的第一级选择其他机场：更新当前配置并按需要重启内核，让拓扑跟随新机场。
   func activateProfile(_ id: String) {
-    guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再切换配置"); return }
+    guard !autoUpdateRunning else { notify(.refreshBlocked, "正在更新订阅，请稍后再切换配置"); return }
     guard !busy, let profile = profiles.first(where: { $0.id == id }) else { return }
     if activeProfileId == id, isRunning { return }
     storedActiveProfileId = id
@@ -902,7 +997,7 @@ final class CoreStore: ObservableObject {
       }
     }
     if !failures.isEmpty {
-      flash("已连接，但" + failures.joined(separator: "；"))
+      notify(.connectedWithWarnings, "已连接，但" + failures.joined(separator: "；"))
     }
   }
 
@@ -917,18 +1012,18 @@ final class CoreStore: ObservableObject {
         await refreshSnapshot()
         let confirmed = systemProxy ? (snapshot?.systemProxy ?? false) : (snapshot?.tun ?? false)
         guard confirmed == enabled else {
-          flash("\(title)未确认生效，请查看内核错误后重试")
+          notify(.networkSwitchPending, "\(title)未确认生效，请查看内核错误后重试")
           return
         }
         saveDesktopPreference(systemProxy: systemProxy, enabled: enabled)
-        flash("\(title)已\(enabled ? "开启" : "关闭")")
+        logEvent("\(title)已\(enabled ? "开启" : "关闭")")
       } catch {
-        flash("\(title)\(enabled ? "开启" : "关闭")失败：\(friendlyNetworkError(describe(error)))")
+        notify(.networkSwitchFailed, "\(title)\(enabled ? "开启" : "关闭")失败：\(friendlyNetworkError(describe(error)))")
         await refreshSnapshot()
       }
     } else {
       saveDesktopPreference(systemProxy: systemProxy, enabled: enabled)
-      flash("\(title)已设为：连接时\(enabled ? "自动开启" : "不开启")")
+      logEvent("\(title)已设为：连接时\(enabled ? "自动开启" : "不开启")")
     }
   }
 
@@ -1157,16 +1252,16 @@ final class CoreStore: ObservableObject {
 
   /// 导入本地 YAML 配置为新配置并设为当前（不自动连接）。
   func addLocalConfig(name: String, config: String) {
-    guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再导入本地配置"); return }
-    guard !busy else { flash("正在处理其他操作，请稍后再导入本地配置"); return }
+    guard !autoUpdateRunning else { notify(.importBlocked, "正在更新订阅，请稍后再导入本地配置"); return }
+    guard !busy else { notify(.importBlocked, "正在处理其他操作，请稍后再导入本地配置"); return }
     let text = config.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else {
-      flash("本地配置文件为空，无法导入")
+      notify(.importBlocked, "本地配置文件为空，无法导入")
       return
     }
     do {
       guard var raw = try store.read(clientStateKey) as? [String: Any] else {
-        flash("未找到客户端配置存储，无法导入本地配置")
+        notify(.importBlocked, "未找到客户端配置存储，无法导入本地配置")
         return
       }
       var profilesRaw = raw["profiles"] as? [[String: Any]] ?? []
@@ -1190,9 +1285,9 @@ final class CoreStore: ObservableObject {
       ensureOfflinePreview()
       ensureConfigRules()
       trafficFetchedAt = nil
-      flash("已导入本地配置并设为当前：\(displayName)（不会自动连接，需要连接请启动）")
+      logEvent("已导入本地配置并设为当前：\(displayName)（不会自动连接，需要连接请启动）")
     } catch {
-      flash("导入本地配置失败：\(error.localizedDescription)")
+      notify(.importFailed, "导入本地配置失败：\(error.localizedDescription)")
     }
   }
 
@@ -1215,7 +1310,7 @@ final class CoreStore: ObservableObject {
 
   /// 删除本机保存的配置；若它正在运行则先停止内核，再移除并回退到剩余的第一份配置。
   func deleteProfile(_ id: String) {
-    guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再删除配置"); return }
+    guard !autoUpdateRunning else { notify(.importBlocked, "正在更新订阅，请稍后再删除配置"); return }
     guard let target = profiles.first(where: { $0.id == id }) else { return }
     let deletingActive = (snapshot?.profileId == id) || (storedActiveProfileId == id) || isRunning == false && activeProfileId == id
     Task {
@@ -1252,9 +1347,9 @@ final class CoreStore: ObservableObject {
         offlinePreview = nil
         ensureOfflinePreview()
         trafficFetchedAt = nil
-        flash("已删除配置：\(target.name)")
+        logEvent("已删除配置：\(target.name)")
       } catch {
-        flash("删除配置失败：\(error.localizedDescription)")
+        notify(.deleteFailed, "删除配置失败：\(error.localizedDescription)")
       }
     }
   }
@@ -1262,31 +1357,31 @@ final class CoreStore: ObservableObject {
   /// 刷新已有订阅：重新下载它保存的订阅链接并更新配置（账号订阅同样直接按链接同步，不再请求账号接口）；正在使用则重连，否则只更新保存内容。
   func refreshProfile(_ id: String) async {
     guard let profile = profiles.first(where: { $0.id == id }) else { return }
-    guard refreshingProfileId == nil else { flash("正在刷新其他订阅，请稍后再试"); return }
+    guard refreshingProfileId == nil else { notify(.refreshBlocked, "正在刷新其他订阅，请稍后再试"); return }
     guard (profile.url ?? "").isEmpty == false else {
-      flash("这是本地配置，没有可在线刷新的订阅链接")
+      notify(.refreshBlocked, "这是本地配置，没有可在线刷新的订阅链接")
       return
     }
-    guard !autoUpdateRunning else { flash("正在更新订阅，请稍后再手动刷新"); return }
-    guard !busy else { flash("正在处理其他操作，请稍后再刷新订阅"); return }
+    guard !autoUpdateRunning else { notify(.refreshBlocked, "正在更新订阅，请稍后再手动刷新"); return }
+    guard !busy else { notify(.refreshBlocked, "正在处理其他操作，请稍后再刷新订阅"); return }
     refreshingProfileId = id
     defer { refreshingProfileId = nil }
     do {
       // 网络等待期间订阅可能已被删除：直接取消，避免以新 UUID 把它复活。
-      guard profiles.contains(where: { $0.id == id }) else { flash("该订阅已被删除，已取消刷新"); return }
+      guard profiles.contains(where: { $0.id == id }) else { notify(.refreshBlocked, "该订阅已被删除，已取消刷新"); return }
       // 刷新永远不改当前选择；只有该配置此刻仍在运行中，才在完成后用新配置重连。
       let result = try await importSubscription(urlString: profile.url ?? "", suggestedName: nil, kind: profile.kind ?? "subscription", activate: false, targetProfileId: id)
       let updated = result.profile
       let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
       if stillRunningThis {
         let restarted = await applyImportedProfile(updated.id)
-        flash(restarted ? "已刷新订阅「\(updated.name)」并重连" : "已刷新订阅「\(updated.name)」，但重连未成功；请查看错误提示")
+        logEvent(restarted ? "已刷新订阅「\(updated.name)」并重连" : "已刷新订阅「\(updated.name)」，但重连未成功；请查看错误提示", level: restarted ? "info" : "warning")
       } else {
-        flash("已刷新订阅「\(updated.name)」")
+        logEvent("已刷新订阅「\(updated.name)」")
       }
     } catch {
       recordSyncFailureIfNeeded(id, error: error)
-      flash("刷新订阅「\(profile.name)」失败：\(error.localizedDescription)")
+      logEvent("刷新订阅「\(profile.name)」失败：\(error.localizedDescription)", level: "warning")
     }
   }
 
@@ -1323,7 +1418,7 @@ final class CoreStore: ObservableObject {
       guard let updated = renameProfileInStorage(id: id, newName: trimmedName, markEdited: true) else {
         throw SubscriptionImportError(message: "保存订阅名称失败")
       }
-      flash("已保存订阅「\(updated.name)」")
+      logEvent("已保存订阅「\(updated.name)」")
       return updated
     }
     guard !autoUpdateRunning else { throw SubscriptionImportError(message: "正在更新订阅，请稍后再编辑") }
@@ -1348,7 +1443,7 @@ final class CoreStore: ObservableObject {
       let isValidationError = (error as? SubscriptionImportError)?.isSyncFailure == false
       if source == .flybit, !isValidationError,
          let saved = saveAccountSubscriptionLink(id: id, name: trimmedName, newURL: trimmedURL, reason: describe(error)) {
-        flash("已保存订阅「\(saved.name)」的新链接，但下载失败：\(describe(error))；可稍后重新获取订阅链接")
+        logEvent("已保存订阅「\(saved.name)」的新链接，但下载失败：\(describe(error))；可稍后重新获取订阅链接", level: "warning")
         return saved
       }
       recordSyncFailureIfNeeded(id, error: error)
@@ -1360,9 +1455,9 @@ final class CoreStore: ObservableObject {
     let stillRunningThis = isRunning && snapshot?.profileId == updated.id && activeProfileId == updated.id
     if stillRunningThis {
       let restarted = await applyImportedProfile(updated.id)
-      flash(restarted ? "已保存订阅「\(updated.name)」并重连" : "已保存订阅「\(updated.name)」，但重连未成功；请查看错误提示")
+      logEvent(restarted ? "已保存订阅「\(updated.name)」并重连" : "已保存订阅「\(updated.name)」，但重连未成功；请查看错误提示", level: restarted ? "info" : "warning")
     } else {
-      flash("已保存订阅「\(updated.name)」")
+      logEvent("已保存订阅「\(updated.name)」")
     }
     return updated
   }
@@ -1662,33 +1757,12 @@ private struct ImportedMetadata {
         await refreshConnections()
         await refreshSnapshot()
       } catch {
-        flash("关闭连接失败：\(describe(error))")
+        notify(.closeConnectionFailed, "关闭连接失败：\(describe(error))")
         await refreshConnections()
       }
     }
   }
 
-  func refreshLogs() async {
-    do {
-      // 只取最近至多 128 条日志尾部，避免历史日志很多时整段读入并常驻内存。
-      let probeRaw = try await vpn.request("logs.get", ["pageSize": 1])
-      guard let probeDict = probeRaw as? [String: Any] else { logs = []; return }
-      let probeData = try JSONSerialization.data(withJSONObject: probeDict)
-      let probe = try JSONDecoder().decode(NativeLogPage.self, from: probeData)
-      let through = probe.through ?? 0
-      guard through > 0 else { logs = []; logsError = nil; return }
-      let after: UInt64 = through > 128 ? through - 128 : 0
-      let raw = try await vpn.request("logs.get", ["pageSize": 128, "after": after, "through": through])
-      guard let dictionary = raw as? [String: Any] else { logs = []; return }
-      let data = try JSONSerialization.data(withJSONObject: dictionary)
-      logs = try JSONDecoder().decode(NativeLogPage.self, from: data).rows ?? []
-      logsError = nil
-    } catch {
-      logsError = describe(error)
-    }
-  }
-
-  /// 本地运行日志文件：Core-tunnel/logs/core.log（跨启动追加，轮转保留 core.log.1）。
   /// 本地运行日志文件：Core-tunnel/logs/core.log（跨启动追加，轮转保留 core.log.1）。
   /// Core-tunnel 由内核初始化创建（0755），不能用校验 0700 的 localCheckDirectory 取。
   var coreLogFileURL: URL? {
@@ -1702,7 +1776,7 @@ private struct ImportedMetadata {
 
   func openCoreLogFile() {
     #if os(macOS)
-    guard let url = coreLogFileURL else { flash("无法定位本地日志文件"); return }
+    guard let url = coreLogFileURL else { notify(.maintenanceFileMissing, "无法定位本地日志文件"); return }
     if FileManager.default.fileExists(atPath: url.path) {
       NSWorkspace.shared.open(url)
     } else {
@@ -1710,7 +1784,7 @@ private struct ImportedMetadata {
       if FileManager.default.fileExists(atPath: folder.path) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
       }
-      flash("尚未生成本地日志文件，连接一次后会自动创建")
+      notify(.maintenanceFileMissing, "尚未生成本地日志文件，连接一次后会自动创建")
     }
     #endif
   }
@@ -1722,10 +1796,11 @@ private struct ImportedMetadata {
       defer { busy = false }
       do {
         _ = try await vpn.request("logs.clear", [:])
-        await refreshLogs()
-        flash("日志已清空")
+        // 内核清空后日志 id 继续递增，日志页的增量游标检测不到变化，需要显式通知它丢弃缓存。
+        NotificationCenter.default.post(name: .nodexLogsCleared, object: nil)
+        logEvent("日志已清空")
       } catch {
-        flash("清空日志失败：\(describe(error))")
+        notify(.maintenanceClearFailed, "清空日志失败：\(describe(error))")
       }
     }
   }
@@ -1784,9 +1859,9 @@ private struct ImportedMetadata {
         }
         statistics = nil
         trafficFetchedAt = nil
-        flash("统计记录保存时长已设为 \(trafficRetentionDays) 天")
+        logEvent("统计记录保存时长已设为 \(trafficRetentionDays) 天")
       } catch {
-        flash("设置统计保存时长失败：\(describe(error))")
+        logEvent("设置统计保存时长失败：\(describe(error))", level: "warning")
       }
     }
   }
@@ -1802,9 +1877,9 @@ private struct ImportedMetadata {
         statistics = nil
         statisticsError = nil
         trafficFetchedAt = nil
-        flash("统计记录已清空")
+        logEvent("统计记录已清空")
       } catch {
-        flash("清空统计记录失败：\(describe(error))")
+        notify(.maintenanceClearFailed, "清空统计记录失败：\(describe(error))")
       }
     }
   }
@@ -1871,14 +1946,14 @@ private struct ImportedMetadata {
     offlinePreviewKey = nil
     offlinePreview = nil
     ensureOfflinePreview()
-    flash(message)
+    logEvent(message)
     if isRunning, let profile = activeProfile {
       Task { await startCore(profile: profile, switching: true) }
     }
   }
 
   func addProxyChain(_ chain: NativeProxyChain) {
-    guard activeProfileId != nil else { flash("请先导入订阅"); return }
+    guard activeProfileId != nil else { notify(.rulesBlocked, "请先导入订阅"); return }
     var next = activeProxyChains
     next.append(chain)
     commitProxyChains(next, message: "已添加链式节点：\(chain.name)")
@@ -2024,7 +2099,7 @@ private struct ImportedMetadata {
       persistDisabledRules()
     }
     requestNotificationAuthorizationIfNeeded(for: next)
-    flash(message)
+    logEvent(message)
     // 即使当前没有订阅或未连接，自定义规则也已保存，导入订阅并连接后自动生效。
     if isRunning, let profile = activeProfile {
       Task { await startCore(profile: profile, switching: true, ruleHotOnly: true) }
@@ -2040,7 +2115,7 @@ private struct ImportedMetadata {
       next.append(rule)
       added += 1
     }
-    guard added > 0 else { flash("没有新增规则（可能已存在）"); return }
+    guard added > 0 else { notify(.rulesImportNoChange, "没有新增规则（可能已存在）"); return }
     commitCustomRules(next, message: "已导入 \(added) 条自定义规则")
   }
 
@@ -2277,11 +2352,11 @@ private struct ImportedMetadata {
   func setRuleEnabled(index: Int, enabled: Bool) {
     guard !busy, isRunning, let revision = snapshot?.revision, !revision.isEmpty,
           let profileId = snapshot?.profileId, !profileId.isEmpty else {
-      flash("连接后才能启用或停用规则")
+      notify(.rulesBlocked, "连接后才能启用或停用规则")
       return
     }
     guard liveRuleHits.count == effectiveRules.count else {
-      flash("实时规则含覆写或脚本，与最终规则不一致，暂不支持在此切换")
+      notify(.rulesBlocked, "实时规则含覆写或脚本，与最终规则不一致，暂不支持在此切换")
       return
     }
     let disabled = !enabled
@@ -2295,9 +2370,9 @@ private struct ImportedMetadata {
         if disabled { set.insert(index) } else { set.remove(index) }
         disabledRulesByProfile[profileId] = set
         persistDisabledRules()
-        flash(disabled ? "已停用第 \(index + 1) 条规则" : "已启用第 \(index + 1) 条规则")
+        logEvent(disabled ? "已停用第 \(index + 1) 条规则" : "已启用第 \(index + 1) 条规则")
       } catch {
-        flash("切换规则失败：\(describe(error))")
+        notify(.rulesToggleFailed, "切换规则失败：\(describe(error))")
         await refreshRules()
       }
     }
@@ -2444,11 +2519,11 @@ private struct ImportedMetadata {
   /// 设置页「立即更新全部订阅」：无视间隔，逐个检查更新；Flybit 账号订阅先获取账户最新订阅链接。
   func checkSubscriptionsNow() {
     guard !autoUpdateRunning else { return }
-    guard !busy else { flash("正在处理其他操作，请稍后再更新订阅"); return }
-    guard refreshingProfileId == nil else { flash("正在刷新订阅，请稍后再更新全部订阅"); return }
+    guard !busy else { notify(.refreshBlocked, "正在处理其他操作，请稍后再更新订阅"); return }
+    guard refreshingProfileId == nil else { notify(.refreshBlocked, "正在刷新订阅，请稍后再更新全部订阅"); return }
     let candidates = profiles.filter { ($0.url ?? "").isEmpty == false }
     guard !candidates.isEmpty else {
-      flash("没有可在线更新的订阅")
+      notify(.refreshBlocked, "没有可在线更新的订阅")
       return
     }
     Task { await performAutoUpdate(profiles: candidates) }
@@ -2478,7 +2553,7 @@ private struct ImportedMetadata {
         // 以导入完成时的真实状态为准，而不是循环开始前的快照。
         if imported.id == activeProfileId, isRunning, snapshot?.profileId == imported.id { activeRunningUpdated = imported.id }
       } catch {
-        failures.append("「\(profile.name)」\(describe(error))")
+        failures.append("刷新订阅「\(profile.name)」失败：\(describe(error))")
         recordSyncFailureIfNeeded(profile.id, error: error)
       }
       saveAutoUpdateLastByProfile()
@@ -2487,21 +2562,25 @@ private struct ImportedMetadata {
     let stamp = Date()
     autoUpdateLastRun = stamp
     UserDefaults.standard.set(stamp.timeIntervalSince1970, forKey: autoUpdateLastRunKey)
+    // 只有更新结束时仍是“正在运行的同一个当前订阅”才用新配置重连；用户已暂停/切换则不抢回。
+    var reconnected: String?
+    if let id = activeRunningUpdated, isRunning, activeProfileId == id, profiles.contains(where: { $0.id == id }) {
+      if await applyImportedProfile(id) { reconnected = profiles.first { $0.id == id }?.name ?? "" }
+    }
+    // 成功与失败各只记一次：成功一条日志（合并重连结果），失败一条通知（内部记一次日志）。
     if !updatedNames.isEmpty {
-      autoUpdateSummary = "已自动更新 \(updatedNames.count) 个订阅：\(updatedNames.joined(separator: "、"))"
-      flash(autoUpdateSummary ?? "")
+      var message = "已自动更新 \(updatedNames.count) 个订阅：\(updatedNames.joined(separator: "、"))"
+      if let reconnected { message += "；已用新配置重连「\(reconnected)」" }
+      autoUpdateSummary = message
+      logEvent(message)
     }
     if !failures.isEmpty {
-      let message = "以下订阅自动更新失败：\(failures.joined(separator: "；"))"
-      if updatedNames.isEmpty { autoUpdateSummary = message; flash(message) } else { autoUpdateSummary = "\(autoUpdateSummary ?? "")；\(message)" }
+      let message = failures.joined(separator: "；")
+      if updatedNames.isEmpty { autoUpdateSummary = message } else { autoUpdateSummary = "\(autoUpdateSummary ?? "")；\(message)" }
+      notify(.autoUpdateFailed, message)
     } else if updatedNames.isEmpty {
       autoUpdateSummary = "所有订阅均为最新"
-      flash(autoUpdateSummary ?? "")
-    }
-    // 只有更新结束时仍是“正在运行的同一个当前订阅”才用新配置重连；用户已暂停/切换则不抢回。
-    if let id = activeRunningUpdated, isRunning, activeProfileId == id, profiles.contains(where: { $0.id == id }) {
-      let restarted = await applyImportedProfile(id)
-      if restarted { flash("已自动更新订阅「\(profiles.first { $0.id == id }?.name ?? "")」并重连") }
+      logEvent(autoUpdateSummary ?? "")
     }
   }
 
@@ -2695,7 +2774,7 @@ private struct ImportedMetadata {
   /// 停止态在节点页/菜单侧栏选中节点：只记录预选，连接时再交给内核应用。
   func selectOfflineNode(group: String, node: String) {
     guard mode != "direct" else {
-      flash("当前为直连模式，不使用策略组；请先切换到规则或全局模式")
+      notify(.directModeBlocked, "当前为直连模式，不使用策略组；请先切换到规则或全局模式")
       return
     }
     guard let profile = activeProfile else { return }
@@ -2703,7 +2782,7 @@ private struct ImportedMetadata {
     selections[group] = node
     offlineSelections[profile.id] = selections
     persistOfflineSelections()
-    flash("已预选 \(node)，连接后生效")
+    logEvent("已预选 \(node)，连接后生效")
   }
 
   private func rememberLiveSelection(profileId: String, group: String, node: String) {
@@ -2741,7 +2820,7 @@ private struct ImportedMetadata {
         }
       }
     } catch {
-      flash("设置自启动失败：\(describe(error))")
+      notify(.startupToggleFailed, "设置自启动失败：\(describe(error))")
     }
     refreshStartup()
   }
@@ -2755,7 +2834,7 @@ private struct ImportedMetadata {
     latencyTestURL = normalized.url
     latencyTestTimeoutMs = normalized.timeoutMs
     UserDefaults.standard.set(["url": normalized.url, "timeoutMs": normalized.timeoutMs], forKey: nodeTestSettingsKey)
-    flash("测速设置已保存：超时 \(normalized.timeoutMs) ms")
+    logEvent("测速设置已保存：超时 \(normalized.timeoutMs) ms")
     return nil
   }
 
@@ -2866,13 +2945,13 @@ private struct ImportedMetadata {
     guard isRunning, let revision = snapshot?.revision, !revision.isEmpty,
           let instanceId = snapshot?.instanceId, !instanceId.isEmpty,
           let profileId = snapshot?.profileId, !profileId.isEmpty else {
-      flash("请先连接后再进行节点测速")
+      notify(.latencyBlocked, "请先连接后再进行节点测速")
       return
     }
     guard !latencyBatchRunning else { return }
     var seen = Set<String>()
     let names = requested.filter { NodeLatencyDefaults.isTestableNode($0) && seen.insert($0).inserted }
-    guard !names.isEmpty else { flash("当前没有可测速的节点"); return }
+    guard !names.isEmpty else { notify(.latencyBlocked, "当前没有可测速的节点"); return }
     let url = latencyTestURL
     let timeout = latencyTestTimeoutMs
     latencyBatchRunning = true
@@ -2922,19 +3001,25 @@ private struct ImportedMetadata {
     guard latencyScopeIsCurrent(profileId: profileId, revision: revision, instanceId: instanceId) else { return }
     let results = names.compactMap { nodeLatenciesByProfile[profileId]?[$0] }
     let success = results.filter { !$0.failed && $0.delayMs != nil }.count
-    flash("节点测速完成：成功 \(success) 个，失败 \(results.count - success) 个")
+    let failed = results.count - success
+    let message = "节点测速完成：成功 \(success) 个，失败 \(failed) 个"
+    if failed > 0 {
+      notify(.latencySummaryFailures, message)
+    } else {
+      logEvent(message)
+    }
   }
 
   // MARK: - 复制命令与提示
 
   func copyTerminalCommand() {
     guard let command = terminalCommand else {
-      flash("请先连接，并确认未开启 TUN 模式且本机端口可用")
+      notify(.miscBlocked, "请先连接，并确认未开启 TUN 模式且本机端口可用")
       return
     }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(command, forType: .string)
-    flash("已复制终端代理命令")
+    logEvent("已复制终端代理命令")
   }
 
   private static func isImportantMessage(_ text: String) -> Bool {
@@ -2942,10 +3027,30 @@ private struct ImportedMetadata {
     return keys.contains { text.contains($0) }
   }
 
-  /// 全局操作结果统一复用规则命中的系统通知（UNUserNotificationCenter），不在主窗口/菜单面板/弹窗内再叠提示条；
-  /// 系统通知不可用（权限被拒/被撤销或提交失败）时退回右上角应用内提示，保证用户仍能看到结果。
-  /// toast 字段仅保留给菜单内加载失败等内联错误读取并在超时后清空。
-  func flash(_ text: String) {
+  /// 通知项：事件一律写入运行日志；该项开关开启（且通知权限可用）时才发系统通知，
+  /// 系统通知不可用时退回右上角应用内提示。开关关闭时只留日志，不占任何界面。
+  func notify(_ item: NoticeItem, _ text: String) {
+    logEvent(text, level: "warning")
+    guard noticeSettings[item.id] ?? true else { return }
+    deliverNotice(text)
+  }
+
+  /// 静默事件（同步成功、复制成功等）：只写入运行日志，不发系统通知、不占界面提示。
+  func logEvent(_ text: String, level: String = "info") {
+    Task { [weak self] in
+      guard let self else { return }
+      _ = try? await self.vpn.request("logs.append", ["level": level, "message": text])
+    }
+  }
+
+  func noticeEnabled(_ id: String) -> Bool { noticeSettings[id] ?? true }
+
+  func setNoticeEnabled(_ id: String, _ enabled: Bool) {
+    noticeSettings[id] = enabled
+    UserDefaults.standard.set(noticeSettings, forKey: noticeSettingsKey)
+  }
+
+  private func deliverNotice(_ text: String) {
     toastTask?.cancel()
     toast = text
     toastIsError = Self.isImportantMessage(text)

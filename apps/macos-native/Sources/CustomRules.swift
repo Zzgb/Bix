@@ -92,4 +92,6 @@ enum NativeCustomRuleConfig {
 extension Notification.Name {
   static let nodexOpenRules = Notification.Name("nodex.openRules")
   static let nodexOpenSettings = Notification.Name("nodex.openSettings")
+  /// 运行日志已被清空：日志页据此丢弃本地缓存。
+  static let nodexLogsCleared = Notification.Name("nodex.logsCleared")
 }

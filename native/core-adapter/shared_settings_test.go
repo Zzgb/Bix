@@ -31,7 +31,7 @@ func TestSharedSettingsSyncKeepsExplicitNullAndFalse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := decodeCompleteSettings(string(payload))
+	settings, err := decodeCompleteSettings(string(payload), defaultSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

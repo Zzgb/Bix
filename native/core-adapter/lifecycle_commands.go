@@ -17,7 +17,7 @@ func (e *Engine) validateCommandLocked(payload string) (any, error) {
 	settings := e.settings
 	if len(options.ValidationSettings) > 0 {
 		// 导入预检使用备份中的待应用偏好，不写本地文件或替换当前运行配置。
-		candidate, err := decodeCompleteSettings(`{"settings":` + string(options.ValidationSettings) + `}`)
+		candidate, err := decodeCompleteSettings(`{"settings":`+string(options.ValidationSettings)+`}`, e.settings)
 		if err != nil {
 			return nil, err
 		}

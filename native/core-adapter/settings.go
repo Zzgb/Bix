@@ -28,13 +28,17 @@ type CoreSettings struct {
 	TestURL               string          `json:"testUrl"`
 	TestTimeout           int             `json:"testTimeout"`
 	LogLevel              string          `json:"logLevel"`
-	IPv6                  *bool           `json:"ipv6"`
-	TCPConcurrent         *bool           `json:"tcpConcurrent"`
-	UnifiedDelay          *bool           `json:"unifiedDelay"`
-	FindProcessMode       *string         `json:"findProcessMode"`
-	DNS                   map[string]any  `json:"dns"`
-	Overrides             map[string]any  `json:"overrides"`
-	Tun                   map[string]any  `json:"tun"`
+	// 运行日志写入设置：总开关、最低写入等级与全局保留条数（30～256 条）。
+	LogWrite        bool           `json:"logWrite"`
+	LogWriteLevel   string         `json:"logWriteLevel"`
+	LogRetention    int            `json:"logRetention"`
+	IPv6            *bool          `json:"ipv6"`
+	TCPConcurrent   *bool          `json:"tcpConcurrent"`
+	UnifiedDelay    *bool          `json:"unifiedDelay"`
+	FindProcessMode *string        `json:"findProcessMode"`
+	DNS             map[string]any `json:"dns"`
+	Overrides       map[string]any `json:"overrides"`
+	Tun             map[string]any `json:"tun"`
 }
 
 func defaultSettings() CoreSettings {
@@ -46,6 +50,9 @@ func defaultSettings() CoreSettings {
 		TestURL:               appDefaults.TestURL,
 		TestTimeout:           appDefaults.TestTimeoutMS,
 		LogLevel:              appDefaults.LogLevel,
+		LogWrite:              true,
+		LogWriteLevel:         "debug",
+		LogRetention:          defaultLogRetention,
 		TCPConcurrent:         &tcpConcurrent,
 		UnifiedDelay:          &unifiedDelay,
 		Overrides:             applicationCoreDefaults(),
@@ -76,6 +83,12 @@ func (s CoreSettings) testParameters(url string, timeout int) (string, int) {
 
 func settingsLogLevel(value string) log.LogLevel { return log.LogLevelMapping[value] }
 
+// 校验用：区分「缺失或拼错的等级」与合法的内核日志等级。
+func mihomoLogLevel(value string) (log.LogLevel, bool) {
+	level, ok := log.LogLevelMapping[strings.ToLower(strings.TrimSpace(value))]
+	return level, ok
+}
+
 func validateTestURL(value string) error {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || len(value) > appLimits.MaxTestURLLength {
@@ -104,6 +117,12 @@ func validateSettings(value CoreSettings) error {
 	}
 	if _, ok := log.LogLevelMapping[value.LogLevel]; !ok {
 		return failure("INVALID_SETTINGS", "不支持的日志等级", false)
+	}
+	if _, ok := log.LogLevelMapping[value.LogWriteLevel]; !ok {
+		return failure("INVALID_SETTINGS", "不支持的日志写入等级", false)
+	}
+	if value.LogRetention < minLogRetention || value.LogRetention > maxLogRetention {
+		return failure("INVALID_SETTINGS", fmt.Sprintf("日志保留条数必须在 %d～%d 条之间", minLogRetention, maxLogRetention), false)
 	}
 	if value.FindProcessMode != nil && *value.FindProcessMode != "off" && *value.FindProcessMode != "strict" && *value.FindProcessMode != "always" {
 		return failure("INVALID_SETTINGS", "进程匹配仅支持 off、strict、always 或 null", false)
@@ -277,11 +296,12 @@ func (e *Engine) setSettingsLocked(payload string) (any, error) {
 	oldJSON, _ := json.Marshal(e.settings)
 	var values map[string]json.RawMessage
 	_ = json.Unmarshal(oldJSON, &values)
+	previousRetention := e.settings.LogRetention
 	for key, value := range options.Patch {
 		if _, ok := values[key]; !ok || strings.HasPrefix(key, "_") {
 			return nil, failure("INVALID_SETTINGS", "不支持的设置项："+key, false)
 		}
-		if string(value) == "null" && (key == "testUrl" || key == "testTimeout" || key == "logLevel" || key == "ports" || key == "subscriptionUserAgent") {
+		if string(value) == "null" && (key == "testUrl" || key == "testTimeout" || key == "logLevel" || key == "logWrite" || key == "logWriteLevel" || key == "logRetention" || key == "ports" || key == "subscriptionUserAgent") {
 			return nil, failure("INVALID_SETTINGS", key+" 不能为空", false)
 		}
 		if key == "ports" {
@@ -355,6 +375,14 @@ func (e *Engine) setSettingsLocked(payload string) (any, error) {
 		}
 		e.settings = candidate
 		e.previewConfig.invalidateBatches()
+		e.applyLogSettings(candidate)
+		if candidate.LogRetention != previousRetention {
+			e.logWriteMu.Lock()
+			e.logMu.Lock()
+			e.logs.trim(candidate.LogRetention)
+			e.logMu.Unlock()
+			e.logWriteMu.Unlock()
+		}
 		level := log.LogLevelMapping[effective.LogLevel]
 		e.logMinimum.Store(int32(level))
 		// 热修改只调整本机日志过滤，保持内核全局输出级别不变。

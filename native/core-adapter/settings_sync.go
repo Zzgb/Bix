@@ -15,7 +15,7 @@ var completeSettingsKeys = map[string]bool{
 	"tun": true,
 }
 
-func decodeCompleteSettings(payload string) (CoreSettings, error) {
+func decodeCompleteSettings(payload string, previous CoreSettings) (CoreSettings, error) {
 	var envelope map[string]json.RawMessage
 	if err := decodePayload(payload, &envelope); err != nil {
 		return CoreSettings{}, err
@@ -65,6 +65,8 @@ func decodeCompleteSettings(payload string) (CoreSettings, error) {
 	if err := json.Unmarshal(data, &candidate); err != nil {
 		return CoreSettings{}, failure("INVALID_SETTINGS", "完整应用偏好类型无效："+err.Error(), false)
 	}
+	// 运行日志写入设置不参与完整同步，沿用引擎中已保存的偏好后再整体校验。
+	candidate.LogWrite, candidate.LogWriteLevel, candidate.LogRetention = previous.LogWrite, previous.LogWriteLevel, previous.LogRetention
 	return cleanSettingsCandidate(candidate)
 }
 
@@ -91,7 +93,7 @@ func cleanSettingsCandidate(candidate CoreSettings) (CoreSettings, error) {
 // 同步只写入待应用设置，不影响当前订阅、监听、策略组选择、计数和连接。
 // 目标订阅的配置在 validate 或 start 时校验。
 func (e *Engine) syncSettingsLocked(payload string) (any, error) {
-	candidate, err := decodeCompleteSettings(payload)
+	candidate, err := decodeCompleteSettings(payload, e.settings)
 	if err != nil {
 		return nil, err
 	}

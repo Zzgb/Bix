@@ -167,6 +167,10 @@ func (e *Engine) invokeLocked(method, payload string) (any, error) {
 		return e.readLogs(payload)
 	case "logs.clear":
 		return e.clearLogs()
+	case "logs.configure":
+		return e.configureLoggingLocked(payload)
+	case "logs.append":
+		return e.appendAppLog(payload)
 	case "core.connectionPage":
 		return e.connectionPageLocked(payload)
 	case "core.rules.get", "core.rules.set":

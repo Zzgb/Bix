@@ -92,14 +92,18 @@ type Engine struct {
 	previewConfig         previewConfigMemo
 
 	// 日志泵独立于生命周期运行，同时需要两把锁时先取 logWriteMu 再取 logMu。
-	logMu          sync.Mutex
-	logWriteMu     sync.Mutex
-	logDisk        logFileCounts
-	logs           logHistory
-	logFileError   string
-	logMinimum     atomic.Int32
-	recentRequests recentRequestHistory
-	diagnoses      diagnosisJobs
+	logMu        sync.Mutex
+	logWriteMu   sync.Mutex
+	logDisk      logFileCounts
+	logs         logHistory
+	logFileError string
+	logMinimum   atomic.Int32
+	// 运行日志写入开关、最低写入等级与全局保留条数，来自设置并可在 logs.configure 热修改。
+	logWriteEnabled atomic.Bool
+	logWriteMinimum atomic.Int32
+	logRetention    atomic.Int32
+	recentRequests  recentRequestHistory
+	diagnoses       diagnosisJobs
 
 	dnsMu           sync.Mutex
 	dnsRecords      []DNSRecord
@@ -147,7 +151,15 @@ func NewEngine() *Engine {
 		previewCancels:        map[uint64]context.CancelFunc{},
 	}
 	e.logMinimum.Store(int32(settingsLogLevel(e.settings.LogLevel)))
+	e.applyLogSettings(e.settings)
 	return e
+}
+
+// 运行日志的写入开关、最低等级与保留条数只由日志设置决定，不随内核重启丢失。
+func (e *Engine) applyLogSettings(settings CoreSettings) {
+	e.logWriteEnabled.Store(settings.LogWrite)
+	e.logWriteMinimum.Store(logLevelRank(settings.LogWriteLevel))
+	e.logRetention.Store(int32(settings.LogRetention))
 }
 
 var instanceFallback atomic.Uint64
@@ -189,6 +201,7 @@ func (e *Engine) Initialize(dataDir string) error {
 	}
 	e.settings = settings
 	e.logMinimum.Store(int32(settingsLogLevel(settings.LogLevel)))
+	e.applyLogSettings(settings)
 	e.logWriteMu.Lock()
 	e.dataDir = absolute
 	if err := e.initializeLogFiles(); err != nil {
@@ -510,6 +523,7 @@ func (e *Engine) startLocked(options StartOptions) (_ any, startErr error) {
 	e.localRuleCount = options.LocalRuleCount
 	e.appliedSettings = settings
 	e.logMinimum.Store(int32(settingsLogLevel(settings.LogLevel)))
+	e.applyLogSettings(settings)
 	e.revision = options.Revision
 	if e.revision == "" {
 		e.revision = hash
@@ -708,6 +722,7 @@ func (e *Engine) stopRuntimeLocked(keepPlatformTun bool) error {
 	e.topology = proxyTopology{}
 	e.state = "stopped"
 	e.logMinimum.Store(int32(settingsLogLevel(e.settings.LogLevel)))
+	e.applyLogSettings(e.settings)
 	if tunErr != nil {
 		e.lastError = tunErr.Error()
 		e.appendLog("warning", e.lastError)

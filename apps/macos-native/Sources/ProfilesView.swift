@@ -115,12 +115,12 @@ struct ProfilesView: View {
 
   private func copyLink(_ profile: NativeStoredProfile) {
     guard let url = profile.url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else {
-      store.flash("这条订阅没有可复制的链接")
+      store.notify(.copyLinkBlocked, "这条订阅没有可复制的链接")
       return
     }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url, forType: .string)
-    store.flash("已复制订阅链接：\(profile.name)")
+    store.logEvent("已复制订阅链接：\(profile.name)")
   }
 
   /// 打开「添加订阅」弹窗，并按入口决定默认页签与用途（普通添加入口停在订阅链接、用途为首次添加）。

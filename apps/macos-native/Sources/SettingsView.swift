@@ -5,6 +5,7 @@ import SwiftUI
 private enum SettingsSection: String, CaseIterable, Identifiable {
   case menuBar
   case general
+  case notifications
   case about
 
   var id: String { rawValue }
@@ -13,6 +14,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     switch self {
     case .menuBar: return "菜单栏"
     case .general: return "通用"
+    case .notifications: return "通知"
     case .about: return "关于"
     }
   }
@@ -21,6 +23,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     switch self {
     case .menuBar: return "menubar.rectangle"
     case .general: return "gearshape.fill"
+    case .notifications: return "bell.fill"
     case .about: return "info.circle.fill"
     }
   }
@@ -32,6 +35,7 @@ private final class SettingsViewModel: ObservableObject {
   @Published var browserBundle = "com.apple.safari"
   @Published var showClearLogsConfirm = false
   @Published var showClearStatsConfirm = false
+  @Published var noticeCategory: NoticeCategory = .subscription
 
   var installedBrowsers: [BrowserAutomationTarget] {
     BrowserAutomationTarget.supported.filter { target in
@@ -57,9 +61,10 @@ struct SettingsView: View {
           detailContent
             .id(model.section)
             .task(id: model.section) {
-              if model.section == .general {
-                await store.refreshTrafficRetention()
-                await store.refreshNotificationPermissionStatus()
+              switch model.section {
+              case .general: await store.refreshTrafficRetention()
+              case .notifications: await store.refreshNotificationPermissionStatus()
+              default: break
               }
             }
         }
@@ -123,6 +128,7 @@ struct SettingsView: View {
     switch model.section {
     case .menuBar: menuSection
     case .general: generalSection
+    case .notifications: notificationsSection
     case .about: aboutSection
     }
   }
@@ -325,7 +331,7 @@ struct SettingsView: View {
       )
       .nodexCard()
 
-      // 3.5 连接分页、统计保存时长与数据清理
+      // 5. 连接分页、统计保存时长与数据清理
       VStack(alignment: .leading, spacing: 14) {
         SettingsRow(title: "活跃连接每页条数") {
           Picker("活跃连接每页条数", selection: Binding(get: { store.connectionsPageSize }, set: { store.setConnectionsPageSize($0) })) {
@@ -364,7 +370,10 @@ struct SettingsView: View {
       }
       .nodexCard()
 
-      // 4. 外观与窗口
+      // 6. 日志写入设置
+      LogWriteSettingsCard()
+
+      // 7. 外观与窗口
       VStack(alignment: .leading, spacing: 14) {
         SettingsRow(title: "外观模式") {
           Picker("外观模式", selection: $prefs.appearanceMode) {
@@ -379,9 +388,16 @@ struct SettingsView: View {
       }
       .nodexCard()
 
-      // 5. 系统通知与浏览器自动化权限（高级权限项放最后）
-      notificationPermissionCard
+      // 8. 浏览器自动化权限（高级权限项放最后）
       browserAutomationCard
+    }
+  }
+
+  /// 通知分页：系统通知权限与各项通知开关放在一起，权限是开关生效的前提。
+  private var notificationsSection: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      notificationPermissionCard
+      if noticePermissionGranted { noticeSettingsCard }
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       Task { await store.refreshNotificationPermissionStatus() }
@@ -419,6 +435,45 @@ struct SettingsView: View {
     case "notDetermined": return "未请求"
     default: return "检测中"
     }
+  }
+
+  private var noticePermissionGranted: Bool {
+    store.notificationPermissionStatus == "authorized" || store.notificationPermissionStatus == "provisional"
+  }
+
+  /// 通知项开关：仅在系统通知已授权时展示；分类分段切换，避免 30 项平铺一屏。
+  private var noticeSettingsCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("通知项").font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+      Text("关闭某一项后不再发送对应的系统通知，事件仍会写入运行日志。")
+        .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.76)).fixedSize(horizontal: false, vertical: true)
+      // 设置右栏在最小窗口下约 440pt，八个分类单行分段会截断，拆成两行。
+      VStack(spacing: 6) {
+        noticeCategoryPicker(Array(NoticeCategory.allCases.prefix(4)))
+        noticeCategoryPicker(Array(NoticeCategory.allCases.suffix(4)))
+      }
+      VStack(alignment: .leading, spacing: 14) {
+        ForEach(NoticeItem.items(in: model.noticeCategory)) { item in
+          SettingsToggleRow(
+            title: item.title,
+            isOn: Binding(
+              get: { store.noticeEnabled(item.id) },
+              set: { store.setNoticeEnabled(item.id, $0) }
+            )
+          )
+        }
+      }
+    }
+    .nodexCard()
+  }
+
+  private func noticeCategoryPicker(_ categories: [NoticeCategory]) -> some View {
+    Picker("通知分类", selection: $model.noticeCategory) {
+      ForEach(categories) { category in
+        Text(category.title).tag(category)
+      }
+    }
+    .labelsHidden().pickerStyle(.segmented).controlSize(.small)
   }
 
   private var notificationPermissionColor: Color {
@@ -599,5 +654,140 @@ private struct NodeTestSettingsCard: View {
       model.url = store.latencyTestURL
       model.timeout = String(store.latencyTestTimeoutMs)
     }
+  }
+}
+
+/// `logs.configure` 的载荷与回读结果：三个字段均可选，空载荷即只读当前值。
+private struct NativeLogSettings: Decodable {
+  var enabled: Bool?
+  var level: String?
+  var retention: Int?
+
+  init(enabled: Bool? = nil, level: String? = nil, retention: Int? = nil) {
+    self.enabled = enabled
+    self.level = level
+    self.retention = retention
+  }
+}
+
+/// 日志写入设置模型：读取与修改内核配置，乐观更新失败时回滚本地值。
+@MainActor
+private final class LogWriteSettingsModel: ObservableObject {
+  @Published private(set) var settingsLoaded = false
+  @Published var writeEnabled = true
+  @Published var writeLevel = "info"
+  @Published var writeRetention = 256
+  // 滑杆拖动中的草稿值放在模型上，松手才下发，避免拖动期间反复请求。
+  @Published var retentionDragging = false
+  @Published var retentionDraft = 256.0
+  @Published private(set) var settingsError: String?
+
+  func load() async {
+    do {
+      if let result = try await configure([:]) {
+        apply(result)
+      }
+      settingsLoaded = true
+      settingsError = nil
+    } catch {
+      settingsError = "读取日志写入设置失败：\(error.localizedDescription)"
+    }
+  }
+
+  func setWriteEnabled(_ on: Bool) {
+    writeEnabled = on
+    Task { await persist(["enabled": on]) }
+  }
+
+  func setLevel(_ level: String) {
+    writeLevel = level
+    Task { await persist(["level": level]) }
+  }
+
+  func setRetention(_ value: Int) {
+    let clamped = min(max(value, 30), 256)
+    writeRetention = clamped
+    Task { await persist(["retention": clamped]) }
+  }
+
+  private func persist(_ payload: [String: Any]) async {
+    let previous = NativeLogSettings(enabled: writeEnabled, level: writeLevel, retention: writeRetention)
+    do {
+      if let result = try await configure(payload) {
+        apply(result)
+      }
+      settingsError = nil
+    } catch {
+      // 乐观更新失败时回滚本地值，避免界面显示与内核实际状态不一致。
+      apply(previous)
+      settingsError = "保存日志写入设置失败：\(error.localizedDescription)"
+    }
+  }
+
+  private func apply(_ result: NativeLogSettings) {
+    if let enabled = result.enabled { writeEnabled = enabled }
+    if let level = result.level { writeLevel = level }
+    if let retention = result.retention { writeRetention = retention }
+  }
+
+  private func configure(_ payload: [String: Any]) async throws -> NativeLogSettings? {
+    let raw = try await NodexVPNController.shared.request("logs.configure", payload)
+    guard let dict = raw as? [String: Any] else { return nil }
+    let data = try JSONSerialization.data(withJSONObject: dict)
+    return try JSONDecoder().decode(NativeLogSettings.self, from: data)
+  }
+}
+
+/// 通用页的「日志写入」卡片：与数据清理卡片相邻，统一在此管理运行日志记录行为。
+private struct LogWriteSettingsCard: View {
+  @StateObject private var model = LogWriteSettingsModel()
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      SettingsToggleRow(
+        title: "写入运行日志",
+        subtitle: "关闭后内核不再记录任何运行日志",
+        isOn: Binding(get: { model.writeEnabled }, set: { model.setWriteEnabled($0) }),
+        disabled: !model.settingsLoaded
+      )
+      Divider().opacity(0.4)
+      SettingsRow(title: "写入等级", subtitle: "低于所选等级的日志不会写入") {
+        Picker("写入等级", selection: Binding(
+          get: { model.writeLevel },
+          set: { model.setLevel($0) }
+        )) {
+          Text("调试").tag("debug")
+          Text("信息").tag("info")
+          Text("警告").tag("warning")
+          Text("错误").tag("error")
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
+        .disabled(!model.settingsLoaded)
+      }
+      Divider().opacity(0.4)
+      SettingsRow(title: "保留条数", subtitle: "超出后自动淘汰时间最前的日志（30～256 条）") {
+        Slider(value: Binding(
+          get: { model.retentionDragging ? model.retentionDraft : Double(model.writeRetention) },
+          set: { model.retentionDraft = $0 }
+        ), in: 30...256, step: 1) { editing in
+          model.retentionDragging = editing
+          if !editing { model.setRetention(Int(model.retentionDraft)) }
+        }
+        .frame(maxWidth: 180)
+        .disabled(!model.settingsLoaded)
+        Text("\(Int(model.retentionDragging ? model.retentionDraft : Double(model.writeRetention))) 条")
+          .font(.system(size: 11.5, weight: .semibold))
+          .foregroundStyle(.primary.opacity(0.82))
+          .monospacedDigit()
+          .frame(minWidth: 42, alignment: .trailing)
+      }
+      if let error = model.settingsError {
+        NodexNotice(symbol: "exclamationmark.triangle.fill", text: error, tint: .orange)
+      }
+    }
+    .nodexCard()
+    .task { await model.load() }
   }
 }

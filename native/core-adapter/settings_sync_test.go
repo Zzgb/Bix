@@ -15,6 +15,10 @@ func completeSettingsForTest(settings CoreSettings) map[string]any {
 	var value map[string]any
 	_ = json.Unmarshal(data, &value)
 	delete(value, "_portsConfigured")
+	// 运行日志写入设置不参与完整同步，由内核 logs.configure 独立维护。
+	delete(value, "logWrite")
+	delete(value, "logWriteLevel")
+	delete(value, "logRetention")
 	value["portsConfigured"] = settings.PortsConfigured
 	return value
 }

@@ -281,13 +281,13 @@ final class FlybitAccountModel: ObservableObject {
         let stamp = Self.timeStamp()
         if result.keptExistingBinding {
           // 命中账号订阅：不新增、不改来源与账号绑定，只同步配置。
-          CoreStore.shared.flash("此订阅链接已存在于「\(profile.name)」并绑定账号 \(Self.bindingLabel(profile))，无法新增，已同步该订阅")
+          CoreStore.shared.notify(.accountImportCollision, "此订阅链接已存在于「\(profile.name)」并绑定账号 \(Self.bindingLabel(profile))，无法新增，已同步该订阅")
         } else if result.created {
-          CoreStore.shared.flash(started ? "已导入订阅「\(profile.name)」并连接" : "已导入订阅「\(profile.name)」并设为当前（连接未启动，请查看提示）")
+          CoreStore.shared.logEvent(started ? "已导入订阅「\(profile.name)」并连接" : "已导入订阅「\(profile.name)」并设为当前（连接未启动，请查看提示）")
         } else if started {
-          CoreStore.shared.flash("已更新订阅「\(profile.name)」并重连 · \(stamp)")
+          CoreStore.shared.logEvent("已更新订阅「\(profile.name)」并重连 · \(stamp)")
         } else {
-          CoreStore.shared.flash("已更新订阅「\(profile.name)」 · \(stamp)")
+          CoreStore.shared.logEvent("已更新订阅「\(profile.name)」 · \(stamp)")
         }
         completedProfileName = profile.name
         linkURL = ""
@@ -462,7 +462,8 @@ final class FlybitAccountModel: ObservableObject {
     do {
       let outcome = try await performAccountAction()
       errorMessage = nil
-      CoreStore.shared.flash(outcome.message)
+      // 登录/导入结果在弹窗内可见，只记日志不再弹系统通知。
+      CoreStore.shared.logEvent(outcome.message)
       completedProfileName = outcome.name
       offerKeychainSaveIfNeeded()
     } catch {
@@ -487,11 +488,11 @@ final class FlybitAccountModel: ObservableObject {
       guard alert.runModal() == .alertFirstButtonReturn else { return }
     }
     guard FlybitKeychain.savePassword(account: account, password: secret) else {
-      CoreStore.shared.flash("保存登录凭据到钥匙串失败")
+      CoreStore.shared.notify(.keychainSaveFailed, "保存登录凭据到钥匙串失败")
       return
     }
     FlybitKeychain.deleteLegacyPlaceholderCredential()
-    if !alreadySaved { CoreStore.shared.flash("已保存登录凭据到登录钥匙串，下次登录可一键填入") }
+    if !alreadySaved { CoreStore.shared.logEvent("已保存登录凭据到登录钥匙串，下次登录可一键填入") }
     loadKeychainAccounts()
   }
 
@@ -812,16 +813,16 @@ struct SubscriptionImportCard: View {
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
       let data = try Data(contentsOf: url)
-      guard data.count <= 20 * 1024 * 1024 else { store.flash("配置文件过大（超过 20MB），已取消导入"); return }
+      guard data.count <= 20 * 1024 * 1024 else { store.notify(.accountFileError, "配置文件过大（超过 20MB），已取消导入"); return }
       guard let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        store.flash("无法读取配置文件：内容为空或不是 UTF-8 文本")
+        store.notify(.accountFileError, "无法读取配置文件：内容为空或不是 UTF-8 文本")
         return
       }
       let name = url.deletingPathExtension().lastPathComponent
       store.addLocalConfig(name: name, config: text)
       onImported?(name)
     } catch {
-      store.flash("读取本地配置文件失败：\(error.localizedDescription)")
+      store.notify(.accountFileError, "读取本地配置文件失败：\(error.localizedDescription)")
     }
   }
 
