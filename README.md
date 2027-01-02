@@ -2,20 +2,19 @@
 
 Bix（Bit + X）是一款纯 Swift/AppKit 原生 macOS 代理客户端。它基于 NodeX 的原生客户端与 Go 内核适配层继续演进，直接复用 Mihomo，不加载 TypeScript 界面或 WebKit。
 
-## 为什么单独维护 macOS 分支
+## 为什么单独维护这个仓库
 
-维护这个分支主要是为了解决两件事：
+维护这个仓库主要是为了解决两件事：
 
 1. **性能优化**：用纯 Swift/AppKit 原生界面替代 WebKit/JavaScript 界面层，将 Go 内核静态内嵌，降低常驻内存与空闲 CPU 占用；配置与内核状态使用 AES-256-GCM 加密落盘。
 2. **功能补齐**：补齐菜单栏面板（流量概览、出站模式、三级订阅→策略组→节点选择、节点测速、系统代理/TUN 模式/自启动快捷开关）、原生订阅与 Flybit 账号、规则管理/测试、链式节点、流量统计与日志、自动更新检测等 macOS 端体验。
 
-本分支只维护 macOS 原生端所需代码，不修改其他平台实现。
+本仓库只维护 macOS 原生端所需代码，不修改其他平台实现。早期以上游 fork 的分支方式开发，现已独立为单独仓库，只保留 `dev` 与 `macos` 两个分支。
 
 ## 贡献与分支
 
 - **`dev`**：开发集成分支。**所有 PR 请提交到 `dev`**，由维护者审核后合并；请不要直接向发布分支提交功能改动。
 - **`macos`**：产品发布分支，由维护者将 `dev` 中已验证的改动合并后发布。
-- **`main`**：保留上游/原始主分支内容，不用于 Bix 开发。
 
 ## 功能
 
@@ -90,7 +89,7 @@ Homebrew 不会在后台自动更新应用，需要手动执行上面的命令�
 
 ### 方式二：下载 DMG
 
-1. 从本仓库的 **Releases** 下载最新的 `bix-macos-arm64.dmg`。
+1. 从本仓库的 **Releases** 下载最新的 `bix-macos-arm64.dmg`。本仓库从 v1.2.6 起作为独立仓库发布，更早的版本（v1.0.0～v1.1.5）保留在归档仓库 [Zzgb/Bix-archived](https://github.com/Zzgb/Bix-archived) 的 Releases 中。
 2. 打开 DMG，将 `Bix.app` 拖入「应用程序」。
 
 ### 首次使用
@@ -119,7 +118,7 @@ Homebrew 不会在后台自动更新应用，需要手动执行上面的命令�
 
 - **手动构建**：Actions →「构建 Bix macOS 客户端（签名）」→ Run workflow（仅 `arm64`）。完成后在该次运行页面下载 `bix-macos-arm64-signed` artifact（内含 `bix-macos-arm64.dmg`）。自动 tag 发布由 Codemagic 承担，GitHub Actions 仅在需要时手动触发。
 
-云端签名需要在仓库 **Settings → Secrets and variables → Actions** 配置两个 Repository secrets：
+云端签名需要在仓库 **Settings → Secrets and variables → Actions** 配置两个 Repository secrets（仓库迁移为独立仓库后需在新仓库重新配置一次）：
 
 | Secret | 内容 |
 | --- | --- |
